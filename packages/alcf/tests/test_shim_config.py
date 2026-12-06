@@ -45,8 +45,10 @@ def test_tara_clamps_the_effort_ladder():
     assert shim.reasoning.effort_field == "reasoning_effort"
     assert shim.reasoning.effort_range == ("low", "high")
     assert shim.model_reasoning is not None
-    assert shim.model_reasoning["inkling-bf16"].effort_range == ("minimal", "max")
+    assert shim.model_reasoning["inkling-bf16"].effort_range == ("none", "max")
     assert shim.model_reasoning["muse-spark-bf16"].effort_range == ("low", "xhigh")
+    assert shim.model_reasoning["openai/gpt-oss-120b"].effort_range == ("low", "high")
+    assert shim.model_reasoning["beam-1.0-fp8"].effort_range == ("minimal", "max")
 
 
 def test_tara_renames_reasoning_on_message_and_delta():
