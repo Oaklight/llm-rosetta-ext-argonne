@@ -13,22 +13,21 @@ tools:
   custom_tools: true
 reasoning:
   effort_field: reasoning_effort
-  # Probed live 2026-12-06. vLLM rejects `minimal` for gpt-oss ("not supported
-  # by Harmony. Supported values are: high, medium, low.") and rejects `none`
-  # everywhere. Default to the gpt-oss-safe ladder; per-model overrides widen
-  # it where the catalog advertises more.
+  # Probed live 2026-12-06 against the /models catalog and chat endpoint.
+  # beam-1.0-fp8 publishes no effort ladder and returns no evidence of one;
+  # the default ladder is the conservative intersection of the models that
+  # publish one. Model-specific ladders from the catalog: gpt-oss low..high,
+  # mistral-large-4 low..high, muse-spark-bf16 low..xhigh (it also accepts
+  # `max` at runtime but it is not advertised), inkling minimal..max,
+  # nemotron (no advertised ladder; low/high/max accepted).
   effort_range: [low, high]
   model_overrides:
-    # Inkling: default, high. Ladder: none/minimal/low/medium/high/xhigh/max.
     inkling-bf16:
       effort_range: [minimal, max]
     inkling-2-small:
       effort_range: [minimal, max]
-    # muse-spark-bf16: default xhigh; max is advertised but unverified.
     muse-spark-bf16:
       effort_range: [low, xhigh]
-    # nemotron: advertised as supporting the ladder but publishes no levels;
-    # accepts max at runtime (200). Keep default until probed exhaustively.
     nemotron-3-ultra:
       effort_range: [low, max]
     nemotron-35-super-vl:

@@ -86,7 +86,7 @@ python -m pytest packages/alcf/tests
 
 No dated live-verification record was kept in the old README. `sophia/llm/provider.yaml` notes that the effort ladder was verified live 2026-10-13 with openai/gpt-oss-120b, issue #961.
 
-`tara/llm/provider.yaml` records probes run 2026-12-06 against `https://inference-api.alcf.anl.gov/resource_server/tara/api/v1`: `reasoning`→`reasoning_content` rename confirmed on streaming and batch responses for `inkling-bf16`, `nemotron-3-ultra`, `muse-spark-bf16` and `openai/gpt-oss-120b`; `reasoning_effort` accepted values probed per model (`none` rejected everywhere; `minimal` accepted by inkling only; `gpt-oss` rejects `minimal`); tool calls round-trip for inkling/nemotron/muse-spark; `developer` role and `null` content round-trip accepted; harmony tool-call tokens observed on gpt-oss.
+`tara/llm/provider.yaml` records probes run 2026-12-06 against `https://inference-api.alcf.anl.gov/resource_server/tara/api/v1`: `reasoning`→`reasoning_content` rename confirmed on streaming and batch responses for `inkling-bf16`, `nemotron-3-ultra`, `muse-spark-bf16` and `openai/gpt-oss-120b`; `reasoning_effort` probed per model: `minimal` is rejected by gpt-oss-120b (HTTP 400) and accepted by inkling, muse-spark, nemotron and mistral-large in targeted probes; tool calls round-trip for inkling/nemotron/muse-spark; `developer` role and `null` content round-trip accepted; harmony tool-call tokens observed on gpt-oss.
 
 ## License
 
