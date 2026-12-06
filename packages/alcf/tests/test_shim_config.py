@@ -11,6 +11,7 @@ SHIMS = (
     "alcf_metis--chat_completions",
     "alcf_minerva--chat_completions",
     "alcf_sophia--chat_completions",
+    "alcf_tara--chat_completions",
 )
 
 
@@ -34,6 +35,38 @@ def test_sophia_clamps_the_effort_ladder():
     assert shim.reasoning is not None
     assert shim.reasoning.effort_field == "reasoning_effort"
     assert shim.reasoning.effort_range == ("low", "high")
+
+
+def test_tara_clamps_the_effort_ladder():
+    """Default is gpt-oss-safe; per-model overrides widen where probed."""
+    shim = get_shim("alcf_tara--chat_completions")
+    assert shim is not None
+    assert shim.reasoning is not None
+    assert shim.reasoning.effort_field == "reasoning_effort"
+    assert shim.reasoning.effort_range == ("low", "high")
+    assert shim.model_reasoning is not None
+    assert shim.model_reasoning["inkling-bf16"].effort_range == ("minimal", "max")
+    assert shim.model_reasoning["muse-spark-bf16"].effort_range == ("low", "xhigh")
+
+
+def test_tara_renames_reasoning_on_message_and_delta():
+    """Tara vLLM exposes ``reasoning``; the converter reads ``reasoning_content``."""
+    shim = get_shim("alcf_tara--chat_completions")
+    assert shim is not None
+    body = {
+        "choices": [
+            {
+                "message": {"reasoning": "non-streaming"},
+                "delta": {"reasoning": "streaming"},
+            }
+        ]
+    }
+    out = apply_transforms(shim.pre_ir_transforms, body)
+    choice = out["choices"][0]
+    assert choice["message"]["reasoning_content"] == "non-streaming"
+    assert choice["delta"]["reasoning_content"] == "streaming"
+    assert "reasoning" not in choice["message"]
+    assert "reasoning" not in choice["delta"]
 
 
 def test_sophia_renames_reasoning_on_message_and_delta():
@@ -63,7 +96,7 @@ def test_model_list_transform_is_exported(name):
     assert callable(model_utils.make_alcf_model_list_transform)
 
 
-def test_the_three_clusters_share_a_group():
+def test_the_four_clusters_share_a_group():
     for name in SHIMS:
         shim = get_shim(name)
         assert shim is not None
@@ -75,7 +108,7 @@ def test_the_credential_comes_from_the_vendor_manifest(name):
     """One exchange, declared once, inherited by every cluster.
 
     The vendor ships ``auth.py`` beside its manifest, so the credential is
-    minted in code for all three lanes.  A shim declares one form of its
+    minted in code for all four lanes.  A shim declares one form of its
     credential exchange, so neither an argv nor a static key may sit beside it.
     """
     shim = get_shim(name)

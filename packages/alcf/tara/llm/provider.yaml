@@ -1,0 +1,37 @@
+name: alcf_tara--chat_completions
+model_type: llm
+format: chat_completions
+# `display_name` is this shim's label inside the vendor's group (inherited from
+# ../../provider.yaml), rendered as "tara · chat_completions".
+display_name: tara
+
+connection:
+  base_url: https://inference-api.alcf.anl.gov/resource_server/tara/api/v1
+  models_path: https://inference-api.alcf.anl.gov/resource_server/tara/models
+
+tools:
+  custom_tools: true
+reasoning:
+  effort_field: reasoning_effort
+  # Probed live 2026-12-06. vLLM rejects `minimal` for gpt-oss ("not supported
+  # by Harmony. Supported values are: high, medium, low.") and rejects `none`
+  # everywhere. Default to the gpt-oss-safe ladder; per-model overrides widen
+  # it where the catalog advertises more.
+  effort_range: [low, high]
+  model_overrides:
+    # Inkling: default, high. Ladder: none/minimal/low/medium/high/xhigh/max.
+    inkling-bf16:
+      effort_range: [minimal, max]
+    inkling-2-small:
+      effort_range: [minimal, max]
+    # muse-spark-bf16: default xhigh; max is advertised but unverified.
+    muse-spark-bf16:
+      effort_range: [low, xhigh]
+    # nemotron: advertised as supporting the ladder but publishes no levels;
+    # accepts max at runtime (200). Keep default until probed exhaustively.
+    nemotron-3-ultra:
+      effort_range: [low, max]
+    nemotron-35-super-vl:
+      effort_range: [low, max]
+    mistral-large-4:
+      effort_range: [low, high]

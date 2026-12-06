@@ -9,13 +9,13 @@ import yaml
 
 from llm_rosetta.api import get_shim
 
-_CLUSTERS = ("metis", "minerva", "sophia")
+_CLUSTERS = ("metis", "minerva", "sophia", "tara")
 _SHIMS = tuple(f"alcf_{cluster}--chat_completions" for cluster in _CLUSTERS)
 
-# The three clusters share one admin top level; `display_name` is this shim's own
+# The four clusters share one admin top level; `display_name` is this shim's own
 # row label inside it (rendered as "<display_name> · chat_completions").
 _GROUP = "alcf"
-_DISPLAY_NAMES = {"metis", "minerva", "sophia"}
+_DISPLAY_NAMES = {"metis", "minerva", "sophia", "tara"}
 
 _PROVIDERS_DIR = Path(__file__).resolve().parents[1]
 

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-rosetta-ext-alcf"
-version = "0.4.0"
-description = "llm-rosetta extension: ALCF inference shims (Metis, Minerva, Sophia) and the Globus sign-in exchange"
+version = "0.5.0"
+description = "llm-rosetta extension: ALCF inference shims (Metis, Minerva, Sophia, Tara) and the Globus sign-in exchange"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -25,7 +25,7 @@ package-dir = { "llm_rosetta_ext.alcf" = "." }
 packages = ["llm_rosetta_ext.alcf"]
 
 [tool.setuptools.package-data]
-"llm_rosetta_ext.alcf" = ["assets/alcf.svg", "metis/llm/provider.yaml", "metis/llm/transforms.py", "minerva/llm/provider.yaml", "minerva/llm/transforms.py", "plugin.yaml", "provider.yaml", "sophia/llm/provider.yaml", "sophia/llm/transforms.py"]
+"llm_rosetta_ext.alcf" = ["assets/alcf.svg", "metis/llm/provider.yaml", "metis/llm/transforms.py", "minerva/llm/provider.yaml", "minerva/llm/transforms.py", "tara/llm/provider.yaml", "tara/llm/transforms.py", "plugin.yaml", "provider.yaml", "sophia/llm/provider.yaml", "sophia/llm/transforms.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
