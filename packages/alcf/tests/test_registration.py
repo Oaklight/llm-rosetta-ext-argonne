@@ -57,7 +57,7 @@ def test_a_leaf_declares_only_its_own_facts(cluster):
     assert {"group", "group_label", "logo"}.isdisjoint(cfg)
 
 
-def test_the_manifest_gives_the_three_clusters_one_group(_registered):
+def test_the_manifest_gives_the_four_clusters_one_group(_registered):
     assert {get_shim(name).group for name in _SHIMS} == {_GROUP}
     assert {get_shim(name).group_label for name in _SHIMS} == {"ALCF"}
     assert {get_shim(name).display_name for name in _SHIMS} == _DISPLAY_NAMES

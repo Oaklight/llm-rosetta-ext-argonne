@@ -28,7 +28,7 @@ Model ID slugs come from a shared `model_list_transform` (framework-aware filter
 
 The Globus grant *is* this vendor's credential, and the package ships the
 exchange that owns it: `auth.py`, beside the vendor manifest, so
-all three clusters authenticate alike. There is no static key and no argv: a
+all four clusters authenticate alike. There is no static key and no argv: a
 shim ships one form of its credential exchange.
 
 The first sign-in is interactive and happens once per provider:
