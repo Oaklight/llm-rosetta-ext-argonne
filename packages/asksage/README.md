@@ -14,6 +14,12 @@ The `asksage--*` shims left llm-rosetta core in 0.14.0 ([#666](https://github.co
 | `asksage--google_generate` | `llm` | `google_generate` |
 | `asksage--embeddings` | `embeddings` | `openai` |
 
+All five leaves default to the Argonne AskSage deployment,
+`https://api.asksage.anl.gov`, and keep that deployment's lane root below it:
+`/server/openai/v1`, `/server/anthropic`, `/server/google/v1beta`. A provider
+that needs the public deployment can override `base_url`; the host is part of
+the credential exchange, so the mint follows the override.
+
 `asksage--embeddings` targets the embeddings lane asksage-proxy adds by hand at
 `POST /server/openai/v1/embeddings` (Oaklight/asksage-proxy PR #10), so its base
 is the same `/server/openai/v1` root as the chat lane and its path is
@@ -119,7 +125,7 @@ and never calls upstream.
 ## Install
 
 ```bash
-pip install "git+https://github.com/<owner>/llm-rosetta-ext-argonne@asksage/v0.4.0#subdirectory=packages/asksage"
+pip install "git+https://github.com/<owner>/llm-rosetta-ext-argonne@asksage/v0.4.1#subdirectory=packages/asksage"
 # or, from a built wheel:
 llm-rosetta ext install <wheel>
 ```

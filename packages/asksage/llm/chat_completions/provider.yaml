@@ -3,5 +3,7 @@ model_type: llm
 format: chat_completions
 logo: https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/asksage/assets/asksage.webp
 
+# This extension targets the Argonne AskSage deployment.  Override `base_url`
+# with https://api.asksage.ai/server/openai/v1 to reach the public deployment.
 connection:
-  base_url: https://api.asksage.ai/server/openai/v1
+  base_url: https://api.asksage.anl.gov/server/openai/v1
