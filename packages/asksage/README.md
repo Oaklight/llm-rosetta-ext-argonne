@@ -1,4 +1,4 @@
-# asksage
+# <img src="https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/asksage/assets/asksage.webp" alt="AskSage logo" height="40"> asksage
 
 AskSage provider shims for [llm-rosetta](https://github.com/Oaklight/llm-rosetta), delivered as an **extension** (`llm_rosetta_ext.asksage`).
 

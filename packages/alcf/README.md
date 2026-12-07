@@ -1,4 +1,4 @@
-# alcf
+# <img src="https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/alcf/assets/alcf.svg" alt="ALCF logo" height="40"> alcf
 
 ALCF (Argonne Leadership Computing Facility) provider shims for [llm-rosetta](https://github.com/Oaklight/llm-rosetta), delivered as an **extension** (`llm_rosetta_ext.alcf`).
 

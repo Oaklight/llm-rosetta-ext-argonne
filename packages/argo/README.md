@@ -1,4 +1,4 @@
-# argo
+# <img src="https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/argo/assets/argo.svg" alt="Argo logo" height="40"> argo
 
 Argo (Argonne) provider shims for [llm-rosetta](https://github.com/Oaklight/llm-rosetta), delivered as an **extension** (`llm_rosetta_ext.argo`), plus the `llm-rosetta argo tunnel` SSH tunnel command that makes the endpoint reachable from outside the network.
 
@@ -50,7 +50,7 @@ command owns that: one authenticated SSH master connection, one SOCKS5
 forward on top of it, and a status you can branch on.
 
 ```bash
-llm-rosetta argo tunnel auth pding --target lambda5.cels.anl.gov   # the one MFA prompt
+llm-rosetta argo tunnel auth [username] --target homes.cels.anl.gov   # the one MFA prompt
 llm-rosetta argo tunnel start                                      # publish the SOCKS forward
 llm-rosetta argo tunnel proxy-url                                  # socks5://127.0.0.1:10801
 ```
@@ -59,13 +59,14 @@ The same program is also one standalone file that needs no install (written belo
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/<owner>/llm-rosetta-ext-argonne/main/scripts/argo-tunnel.py
-python argo-tunnel.py auth pding --target lambda5.cels.anl.gov
+python argo-tunnel.py auth [username] --target homes.cels.anl.gov
 ```
 
 `auth` takes the account name in ssh's own position, and everything else that
 ssh takes: `--key/-i` for the private key, `--config/-F` for the config file,
 `--jump/-J` for the hop. With an alias it inherits that stanza's user, key and
-route, so `llm-rosetta argo tunnel auth --target lambda5` needs no other flag.
+route, so `llm-rosetta argo tunnel auth --target homes.cels.anl.gov` needs no
+other flag.
 
 ### Which machine it connects to
 
@@ -73,8 +74,8 @@ route, so `llm-rosetta argo tunnel auth --target lambda5` needs no other flag.
 
 | `--target` | What ssh does |
 |---|---|
-| `lambda5` | Uses your `~/.ssh/config` `Host lambda5` stanza — its `HostName`, `Port`, `IdentityFile`, and `ProxyJump` if it has one |
-| `me@lambda5.cels.anl.gov` | Connects to that, exactly as `ssh me@lambda5.cels.anl.gov` would |
+| `homes.cels.anl.gov` | Uses a matching `~/.ssh/config` stanza if present — its `HostName`, `Port`, `IdentityFile`, and `ProxyJump` |
+| `[username]@homes.cels.anl.gov` | Connects to that, exactly as `ssh [username]@homes.cels.anl.gov` would |
 | *(omitted)* | Uses the `ssh_config` alias that maps to `homes.cels.anl.gov` if there is one; otherwise builds `homes.cels.anl.gov` through `logins.cels.anl.gov` |
 
 With a target, no `-J` is passed unless you give `--jump`: an alias normally
@@ -82,9 +83,10 @@ carries its own `ProxyJump`, and overriding it would silently replace your
 routing with this tool's guess. `--jump none` means a direct connection.
 
 `--user` is applied as the login prefix on an **explicit** target too, which is
-how ssh itself composes `pding@lambda5`. A target that already carries a
-different account (`--user someone --target other@lambda5`) is refused rather
-than silently losing one of them. With no `--user`, an alias is left bare so the
+how ssh itself composes `[username]@homes.cels.anl.gov`. A target that already
+carries a different account
+(`--user someone --target other@homes.cels.anl.gov`) is refused rather than
+silently losing one of them. With no `--user`, an alias is left bare so the
 stanza's own `User` applies.
 
 When no target is given at all, a one-label `ssh_config` alias whose `HostName`
@@ -133,8 +135,8 @@ Authenticate on the host and bind the forward to that address.
 With the extension installed:
 
 ```bash
-llm-rosetta argo tunnel auth pding \
-  --target lambda5.cels.anl.gov \
+llm-rosetta argo tunnel auth [username] \
+  --target homes.cels.anl.gov \
   --bind "$HOST_IP"
 llm-rosetta argo tunnel proxy-url
 ```
@@ -143,8 +145,8 @@ Without `llm-rosetta`, use the standalone file:
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/<owner>/llm-rosetta-ext-argonne/main/scripts/argo-tunnel.py
-python argo-tunnel.py auth pding \
-  --target lambda5.cels.anl.gov \
+python argo-tunnel.py auth [username] \
+  --target homes.cels.anl.gov \
   --bind "$HOST_IP"
 python argo-tunnel.py proxy-url
 ```
@@ -232,7 +234,7 @@ is not asked for a tunnel.
 ```json
 {"state": "forwarding", "proxy_url": "socks5://127.0.0.1:10801",
  "socket": "/home/user/.config/llm-rosetta-gateway/tunnel/ssh-1a2b3c4d5e6f",
- "target": "homes.cels.anl.gov", "jump": "pding@logins.cels.anl.gov"}
+ "target": "homes.cels.anl.gov", "jump": "[username]@logins.cels.anl.gov"}
 ```
 
 ### Where the socket lives, and how long it lasts
@@ -299,7 +301,7 @@ belongs to which socket is keyed by the socket, and changing `--target` or
 idempotent — and answers `forward already up` instead of demanding a second
 Duo approval.
 
-`auth` takes an account name in ssh's position (`auth pding`). A subcommand
+`auth` takes an account name in ssh's position (`auth [username]`). A subcommand
 name there (`auth status`) is refused by name, because it would otherwise be
 read as an account called `status` and fail as a login error.
 
