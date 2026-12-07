@@ -9,6 +9,8 @@ This script only looks at the file system (no YAML parser is needed):
   and ``plugin.yaml`` declares it;
 * ``__init__.py`` exists: the folder is the package (a namespace package
   member);
+* the version is the same in ``plugin.yaml``, ``pyproject.toml`` and
+  ``__init__.py``;
 * the id is not reserved;
 * ``requires-python`` is :data:`CORE_PYTHON_FLOOR`, the floor of llm-rosetta
   core, so an extension never claims an interpreter core does not support (the
@@ -43,9 +45,10 @@ def problems(root: Path) -> list[str]:
             found.append(f"{ext_id}: reserved id")
         if not ID_PATTERN.match(ext_id):
             found.append(f"{ext_id}: an id is lowercase letters, digits and underscores")
+        plugin_text = (folder / "plugin.yaml").read_text(encoding="utf-8")
         declared = re.search(
             r"^id:\s*(\S+)\s*$",
-            (folder / "plugin.yaml").read_text(encoding="utf-8"),
+            plugin_text,
             re.MULTILINE,
         )
         if declared is None or declared.group(1) != ext_id:
@@ -55,9 +58,10 @@ def problems(root: Path) -> list[str]:
                 found.append(f"{ext_id}: missing {rel}")
         pyproject = folder / "pyproject.toml"
         if pyproject.is_file():
+            pyproject_text = pyproject.read_text(encoding="utf-8")
             floor = re.search(
                 r'^requires-python\s*=\s*"([^"]*)"',
-                pyproject.read_text(encoding="utf-8"),
+                pyproject_text,
                 re.MULTILINE,
             )
             if floor is None or floor.group(1) != CORE_PYTHON_FLOOR:
@@ -65,7 +69,33 @@ def problems(root: Path) -> list[str]:
                     f"{ext_id}: requires-python must be {CORE_PYTHON_FLOOR!r} "
                     f"(core's floor), not {floor.group(1) if floor else 'missing'!r}"
                 )
+            init = folder / "__init__.py"
+            versions = {
+                "plugin.yaml": _version(plugin_text, r"^version:\s*(\S+)\s*$"),
+                "pyproject.toml": _version(pyproject_text, r'^version\s*=\s*"([^"]*)"'),
+                "__init__.py": (
+                    _version(
+                        init.read_text(encoding="utf-8"),
+                        r'^__version__\s*=\s*"([^"]*)"',
+                    )
+                    if init.is_file()
+                    else None
+                ),
+            }
+            if None in versions.values() or len(set(versions.values())) != 1:
+                detail = ", ".join(
+                    f"{name}={version or 'missing'!r}" for name, version in versions.items()
+                )
+                found.append(
+                    f"{ext_id}: version must match in plugin.yaml, "
+                    f"pyproject.toml and __init__.py ({detail})"
+                )
     return found
+
+
+def _version(text: str, pattern: str) -> str | None:
+    match = re.search(pattern, text, re.MULTILINE)
+    return match.group(1) if match else None
 
 
 def main() -> int:
