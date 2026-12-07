@@ -188,7 +188,7 @@ class TestListingFields:
 
         index = load_index(str(built / "index.json"))
         entry = index["argo"][0]
-        assert entry.name and len(entry.shims) == 3 and entry.maturity
+        assert entry.name and len(entry.shims) == 4 and entry.maturity
         assert index.generated_at.endswith("Z") and index.source
 
     def test_the_dropped_fields_are_not_written(self, built):

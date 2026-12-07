@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 
-from llm_rosetta_ext.argo.model_utils import model_list_transform
+from llm_rosetta_ext.argo.model_utils import (
+    embeddings_model_list_transform,
+    model_list_transform,
+)
 
 
 class TestModelListTransform:
@@ -101,3 +104,50 @@ class TestModelListTransform:
         ids, upstream = model_list_transform(raw)
         assert ids == ["argo:claude-opus-5", "argo:claude-opus-4.7"]
         assert upstream == {"argo:claude-opus-5": "claudeopus5"}
+
+
+class TestEmbeddingsModelListTransform:
+    """The embeddings picker keeps only models its endpoint can serve."""
+
+    def test_filters_chat_models_and_maps_internal_ids(self):
+        raw = [
+            {"id": "GPT 5", "internal_id": "gpt5"},
+            {"id": "Text Embedding 3 Small", "internal_id": "v3small"},
+            {"id": "text-embedding-3-large", "internal_id": "v3large"},
+            {"id": "Claude Opus 5", "internal_id": "claudeopus5"},
+        ]
+
+        ids, upstream = embeddings_model_list_transform(raw)
+
+        assert ids == [
+            "argo:text-embedding-3-small",
+            "argo:text-embedding-3-large",
+        ]
+        assert upstream == {
+            "argo:text-embedding-3-small": "v3small",
+            "argo:text-embedding-3-large": "v3large",
+        }
+
+    def test_keeps_legacy_ada_by_internal_id(self):
+        raw = [{"id": "Legacy embedding model", "internal_id": "ada002"}]
+
+        ids, upstream = embeddings_model_list_transform(raw)
+
+        assert ids == ["argo:legacy-embedding-model"]
+        assert upstream == {"argo:legacy-embedding-model": "ada002"}
+
+    def test_passthrough_entry_without_internal_id(self):
+        raw = [{"id": "text-embedding-ada-002"}]
+
+        ids, upstream = embeddings_model_list_transform(raw)
+
+        assert ids == ["text-embedding-ada-002"]
+        assert upstream == {}
+
+    def test_returns_empty_when_no_embedding_models_are_listed(self):
+        ids, upstream = embeddings_model_list_transform(
+            [{"id": "GPT 5", "internal_id": "gpt5"}]
+        )
+
+        assert ids == []
+        assert upstream == {}

@@ -48,3 +48,40 @@ def model_list_transform(
             display = raw_id
         model_ids.append(display)
     return model_ids, upstream_map
+
+
+#: Internal Argo ids that denote embedding models.  The catalogue may also use
+#: a display id containing ``embedding``; either form is enough to keep it.
+_EMBEDDING_INTERNAL_IDS = frozenset({"ada", "ada002", "v3small", "v3large"})
+
+
+def embeddings_model_list_transform(
+    raw_entries: list[dict],
+) -> tuple[list[str], dict[str, str]]:
+    """Keep only the models served by Argo's embeddings lane.
+
+    Argo's ``/models`` catalogue lists chat and embedding models together.
+    Embedding entries use a display id such as ``text-embedding-3-small`` and
+    an ``internal_id`` such as ``v3small``.  Filtering first keeps the admin
+    picker from offering chat models on the ``/embeddings`` endpoint.
+
+    Args:
+        raw_entries: List of model dicts from the upstream ``/models``
+            response, each containing an ``id`` and optionally an
+            ``internal_id``.
+
+    Returns:
+        The same ``(model_ids, upstream_map)`` pair as
+        :func:`model_list_transform`, restricted to embedding entries.
+    """
+    embeddings = [entry for entry in raw_entries if _is_embedding_entry(entry)]
+    return model_list_transform(embeddings)
+
+
+def _is_embedding_entry(entry: dict) -> bool:
+    """Return whether one catalogue entry belongs to the embeddings lane."""
+    raw_id = entry.get("id")
+    internal_id = entry.get("internal_id")
+    display = raw_id.lower() if isinstance(raw_id, str) else ""
+    internal = internal_id.lower() if isinstance(internal_id, str) else ""
+    return "embedding" in display or internal in _EMBEDDING_INTERNAL_IDS

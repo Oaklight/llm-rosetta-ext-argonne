@@ -7,7 +7,12 @@ import pytest
 from llm_rosetta.api import get_shim
 
 
-_SHIMS = ("argo--messages", "argo--chat_completions", "argo--open_responses")
+_SHIMS = (
+    "argo--messages",
+    "argo--chat_completions",
+    "argo--open_responses",
+    "argo--embeddings",
+)
 
 
 @pytest.fixture()
@@ -33,3 +38,13 @@ def test_the_connection_defaults_come_from_the_vendor_manifest(_registered, name
     assert shim.manifest.path.name == "provider.yaml"
     assert shim.connection.api_key_env == "ARGO_API_KEY"
     assert shim.connection.model_id_field == "internal_id"
+
+
+def test_registers_the_embeddings_lane(_registered):
+    shim = get_shim("argo--embeddings")
+
+    assert shim is not None
+    assert shim.model_type == "embeddings"
+    assert shim.format == "openai"
+    assert shim.connection.base_url == "https://apps.inside.anl.gov/argoapi/v1"
+    assert shim.connection.default_path == "/embeddings"

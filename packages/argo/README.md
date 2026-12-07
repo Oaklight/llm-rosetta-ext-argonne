@@ -13,14 +13,18 @@ The tunnel is described in [The tunnel](#the-tunnel-llm-rosetta-argo-tunnel).
 | `argo--chat_completions` | `chat_completions` | `https://apps.inside.anl.gov/argoapi/v1` |
 | `argo--messages` | `messages` | `https://apps.inside.anl.gov/argoapi` |
 | `argo--open_responses` | `open_responses` | `https://apps.inside.anl.gov/argoapi` |
+| `argo--embeddings` | `openai` | `https://apps.inside.anl.gov/argoapi/v1/embeddings` |
 
 Each shim carries the Argo-specific connection defaults, reasoning config, soft-error
 patterns, and field/schema transforms (Gemini-via-Argo quirks, model-ID mapping).
 
+`argo--embeddings` serves the OpenAI-compatible embeddings lane and filters the
+shared `/argoapi/v1/models` catalogue down to the embedding models it serves.
+
 ## Install
 
 ```bash
-pip install "git+https://github.com/Oaklight/llm-rosetta-ext-argonne@argo/v0.3.0#subdirectory=packages/argo"
+pip install "git+https://github.com/Oaklight/llm-rosetta-ext-argonne@argo/v0.4.0#subdirectory=packages/argo"
 # or, from a built wheel:
 llm-rosetta ext install <wheel>
 ```
