@@ -11,8 +11,8 @@ Single file on purpose
 This module imports only the standard library and nothing else from this
 package, so it can be fetched and run without installing anything::
 
-    curl -fsSLO https://raw.githubusercontent.com/<owner>/llm-rosetta-ext-argonne/main/scripts/argo-tunnel.py
-    python argo-tunnel.py auth pding --target lambda5.cels.anl.gov
+    curl -fsSLO https://raw.githubusercontent.com/Oaklight/llm-rosetta-ext-argonne/main/scripts/argo-tunnel.py
+    python argo-tunnel.py auth [username] --target homes.cels.anl.gov
 
 That copy is generated from this file by ``scripts/sync_argo_tunnel_script.py`` and a
 test fails when the two drift.  The rule that keeps it possible: no relative
@@ -21,7 +21,7 @@ import, no ``llm_rosetta`` import, nothing but stdlib at module scope.
 Which machine gets authenticated to
 -----------------------------------
 
-An ssh destination, not a hostname this tool assembles: ``--target lambda5``
+An ssh destination, not a hostname this tool assembles: ``--target homes.cels.anl.gov``
 uses the operator's own ``ssh_config`` stanza (its ``HostName``, ``Port``,
 ``IdentityFile`` and ``ProxyJump``), while ``--target me@host`` is used as
 given.  Only when no target is named does the tool build one, from the vendor's
@@ -322,8 +322,8 @@ class TunnelConfig:
 
     Attributes:
         target: The ssh destination to authenticate to, used verbatim — either
-            a ``Host`` alias from ``ssh_config`` (``lambda5``) or a raw
-            destination (``someone@lambda5.cels.anl.gov``).  ``None`` builds
+            a ``Host`` alias from ``ssh_config`` (``homes``) or a raw
+            destination (``[username]@homes.cels.anl.gov``).  ``None`` builds
             one from :attr:`host` and :attr:`user`.  When set, it replaces both
             and the jump hop is left to ``ssh_config`` unless one is named
             here: an alias usually carries its own ``ProxyJump``, and passing
@@ -391,7 +391,7 @@ class TunnelConfig:
         """The ssh destination: the target verbatim, else ``user@host``.
 
         A target is passed through unchanged so that an ``ssh_config`` alias
-        still resolves — rewriting ``lambda5`` into ``lambda5@lambda5`` would
+        still resolves — rewriting ``homes`` into ``homes@homes`` would
         address a host that does not exist.
         """
         target = self.effective_target
@@ -1331,8 +1331,8 @@ def _build_parser() -> argparse.ArgumentParser:
         default=argparse.SUPPRESS,
         metavar="DEST",
         help=(
-            "ssh destination, used verbatim: an ssh_config alias ('lambda5') "
-            "or a raw one ('lambda5.cels.anl.gov'). The route that reaches "
+            "ssh destination, used verbatim: an ssh_config alias ('homes') "
+            "or a raw one ('homes.cels.anl.gov'). The route that reaches "
             f"the Argo network is {DEFAULT_HOST} via {DEFAULT_JUMP_HOST}"
         ),
     )
@@ -1505,7 +1505,7 @@ def _config_from_args(args: argparse.Namespace) -> TunnelConfig:
         direct = hop.lower() == "none"
         overrides["jump"] = None if direct else hop
         overrides["no_jump"] = direct
-    # The account name is accepted in ssh's own position ("auth pding") and as
+    # The account name is accepted in ssh's own position ("auth [username]") and as
     # a flag; the positional form is the one an operator reaches for, and the
     # flag wins only because it is explicit.
     username = getattr(args, "username", None)

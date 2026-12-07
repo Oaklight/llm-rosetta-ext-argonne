@@ -1,4 +1,4 @@
-# argo
+# <img src="https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/argo/assets/argo.svg" alt="Argo logo" height="40"> argo
 
 Argo (Argonne) provider shims for [llm-rosetta](https://github.com/Oaklight/llm-rosetta), delivered as an **extension** (`llm_rosetta_ext.argo`), plus the `llm-rosetta argo tunnel` SSH tunnel command that makes the endpoint reachable from outside the network.
 
@@ -20,7 +20,7 @@ patterns, and field/schema transforms (Gemini-via-Argo quirks, model-ID mapping)
 ## Install
 
 ```bash
-pip install "git+https://github.com/<owner>/llm-rosetta-ext-argonne@argo/v0.3.0#subdirectory=packages/argo"
+pip install "git+https://github.com/Oaklight/llm-rosetta-ext-argonne@argo/v0.3.0#subdirectory=packages/argo"
 # or, from a built wheel:
 llm-rosetta ext install <wheel>
 ```
@@ -50,7 +50,7 @@ command owns that: one authenticated SSH master connection, one SOCKS5
 forward on top of it, and a status you can branch on.
 
 ```bash
-llm-rosetta argo tunnel auth pding --target lambda5.cels.anl.gov   # the one MFA prompt
+llm-rosetta argo tunnel auth [username] --target homes.cels.anl.gov   # the one MFA prompt
 llm-rosetta argo tunnel start                                      # publish the SOCKS forward
 llm-rosetta argo tunnel proxy-url                                  # socks5://127.0.0.1:10801
 ```
@@ -58,14 +58,15 @@ llm-rosetta argo tunnel proxy-url                                  # socks5://12
 The same program is also one standalone file that needs no install (written below as `argo-tunnel`). The file is generated from `tunnel.py` by `scripts/sync_argo_tunnel_script.py` (at the repository root) and a test fails when the two drift:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/<owner>/llm-rosetta-ext-argonne/main/scripts/argo-tunnel.py
-python argo-tunnel.py auth pding --target lambda5.cels.anl.gov
+curl -fsSLO https://raw.githubusercontent.com/Oaklight/llm-rosetta-ext-argonne/main/scripts/argo-tunnel.py
+python argo-tunnel.py auth [username] --target homes.cels.anl.gov
 ```
 
 `auth` takes the account name in ssh's own position, and everything else that
 ssh takes: `--key/-i` for the private key, `--config/-F` for the config file,
 `--jump/-J` for the hop. With an alias it inherits that stanza's user, key and
-route, so `llm-rosetta argo tunnel auth --target lambda5` needs no other flag.
+route, so `llm-rosetta argo tunnel auth --target homes.cels.anl.gov` needs no
+other flag.
 
 ### Which machine it connects to
 
@@ -73,8 +74,8 @@ route, so `llm-rosetta argo tunnel auth --target lambda5` needs no other flag.
 
 | `--target` | What ssh does |
 |---|---|
-| `lambda5` | Uses your `~/.ssh/config` `Host lambda5` stanza — its `HostName`, `Port`, `IdentityFile`, and `ProxyJump` if it has one |
-| `me@lambda5.cels.anl.gov` | Connects to that, exactly as `ssh me@lambda5.cels.anl.gov` would |
+| `homes.cels.anl.gov` | Uses a matching `~/.ssh/config` stanza if present — its `HostName`, `Port`, `IdentityFile`, and `ProxyJump` |
+| `[username]@homes.cels.anl.gov` | Connects to that, exactly as `ssh [username]@homes.cels.anl.gov` would |
 | *(omitted)* | Uses the `ssh_config` alias that maps to `homes.cels.anl.gov` if there is one; otherwise builds `homes.cels.anl.gov` through `logins.cels.anl.gov` |
 
 With a target, no `-J` is passed unless you give `--jump`: an alias normally
@@ -82,9 +83,10 @@ carries its own `ProxyJump`, and overriding it would silently replace your
 routing with this tool's guess. `--jump none` means a direct connection.
 
 `--user` is applied as the login prefix on an **explicit** target too, which is
-how ssh itself composes `pding@lambda5`. A target that already carries a
-different account (`--user someone --target other@lambda5`) is refused rather
-than silently losing one of them. With no `--user`, an alias is left bare so the
+how ssh itself composes `[username]@homes.cels.anl.gov`. A target that already
+carries a different account
+(`--user someone --target other@homes.cels.anl.gov`) is refused rather than
+silently losing one of them. With no `--user`, an alias is left bare so the
 stanza's own `User` applies.
 
 When no target is given at all, a one-label `ssh_config` alias whose `HostName`
@@ -109,6 +111,94 @@ Then point the Argo provider's `proxy` field at that URL:
 (SOCKS) forward, not a local `-L` one, so the hostname the shim declares is the
 hostname the TLS certificate is checked against. A local forward would answer
 on `127.0.0.1` and fail verification.
+
+### Docker deployment
+
+Run the tunnel on the Docker host, not inside the gateway container. The
+container cannot use the host's `127.0.0.1`, and the tunnel needs the host's
+SSH keys and an interactive terminal for Duo.
+
+The tunnel does not need `llm-rosetta` or this extension installed. Use either
+form below; both write the same tunnel profile and accept the same options.
+
+The gateway must connect to the host address on its default route. The admin
+panel shows it as **Host IP** under Network Diagnostics. For a Linux default
+bridge, read the same value from Docker:
+
+```bash
+HOST_IP=$(docker network inspect bridge \
+  --format '{{(index .IPAM.Config 0).Gateway}}')
+```
+
+Authenticate on the host and bind the forward to that address.
+
+With the extension installed:
+
+```bash
+llm-rosetta argo tunnel auth [username] \
+  --target homes.cels.anl.gov \
+  --bind "$HOST_IP"
+llm-rosetta argo tunnel proxy-url
+```
+
+Without `llm-rosetta`, use the standalone file:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/Oaklight/llm-rosetta-ext-argonne/main/scripts/argo-tunnel.py
+python argo-tunnel.py auth [username] \
+  --target homes.cels.anl.gov \
+  --bind "$HOST_IP"
+python argo-tunnel.py proxy-url
+```
+
+The standalone file needs Python 3.10+ and `ssh`; it imports only the standard
+library.
+
+`auth` stores `--bind` in the tunnel profile; later `start`, `status` and
+`stop` reuse it. If the gateway uses a Compose network instead of the default
+bridge, use the Host IP from Network Diagnostics; its gateway is usually a
+different `172.x.0.1` address.
+
+Set the provider proxy to the printed URL:
+
+```jsonc
+"proxy": "socks5://172.17.0.1:10801"
+```
+
+Do not use `socks5://127.0.0.1:10801` in the container. The exchange treats a
+non-loopback proxy as remote and does not probe it, so check the forward on the
+host with:
+
+```bash
+llm-rosetta argo tunnel status
+# or, without the CLI:
+python argo-tunnel.py status
+```
+
+On a Linux host with ufw, allow the Docker bridge range to reach the port:
+
+```bash
+sudo ufw allow from 172.16.0.0/12 to any port 10801 proto tcp \
+  comment 'Argo SOCKS for Docker'
+```
+
+For Docker Desktop, use `socks5://host.docker.internal:10801` in the provider
+entry. The tunnel must listen on an address Docker Desktop can reach; if the
+default loopback bind is not reachable, bind to a host interface address and
+use that address instead.
+
+If the gateway can use host networking, that removes the address translation:
+
+```bash
+docker run --network host \
+  -v /path/to/config:/config \
+  oaklight/llm-rosetta-gateway
+```
+
+Keep the tunnel's default `127.0.0.1:10801`, and set the provider proxy to
+`socks5://127.0.0.1:10801`. Host networking is available on Docker Engine for
+Linux and on Docker Desktop 4.34+ with the feature enabled. With Compose, set
+`network_mode: host` and remove `ports`.
 
 ### What the admin panel shows
 
@@ -144,7 +234,7 @@ is not asked for a tunnel.
 ```json
 {"state": "forwarding", "proxy_url": "socks5://127.0.0.1:10801",
  "socket": "/home/user/.config/llm-rosetta-gateway/tunnel/ssh-1a2b3c4d5e6f",
- "target": "homes.cels.anl.gov", "jump": "pding@logins.cels.anl.gov"}
+ "target": "homes.cels.anl.gov", "jump": "[username]@logins.cels.anl.gov"}
 ```
 
 ### Where the socket lives, and how long it lasts
@@ -211,7 +301,7 @@ belongs to which socket is keyed by the socket, and changing `--target` or
 idempotent — and answers `forward already up` instead of demanding a second
 Duo approval.
 
-`auth` takes an account name in ssh's position (`auth pding`). A subcommand
+`auth` takes an account name in ssh's position (`auth [username]`). A subcommand
 name there (`auth status`) is refused by name, because it would otherwise be
 read as an account called `status` and fail as a login error.
 
@@ -245,10 +335,8 @@ The defaults are the Argonne pair: `homes.cels.anl.gov` through
 - **Two goals need two masters.** The control socket path is derived from the
   target, the jump host and the port, so a second target does not silently
   reuse the first one's session.
-- **Containers.** An image cannot see the host's control socket or its
-  `127.0.0.1`. Bind the forward to the host's bridge address
-  (`--bind 172.17.0.1`) and point `proxy` at it. Never bind `0.0.0.0`: SOCKS5
-  here has no authentication.
+- **Containers.** See [Docker deployment](#docker-deployment). Never bind
+  `0.0.0.0`: SOCKS5 here has no authentication.
 
 ## Requirements
 

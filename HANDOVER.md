@@ -53,4 +53,3 @@ The notes sit in comments of the provider files and in the READMEs. The old READ
 1. Core must load the extension format (`llm_rosetta.extensions` entry point, `plugin.yaml`). It is on core's extensions branch; the checks here ran against that branch.
 2. `.github/workflows/ci.yml` only runs `check_layout.py`. It needs jobs that install that core and run `check_wheels.py` and each package's tests.
 3. The old gateway catalogue presets (`shims.presets: ["argo"]`, `"alcf"`, `"asksage"`) pointed to the old repositories' archives. They are not served by this repository.
-4. `<owner>` in every install line is a placeholder.

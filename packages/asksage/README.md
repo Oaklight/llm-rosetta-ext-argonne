@@ -1,4 +1,4 @@
-# asksage
+# <img src="https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/asksage/assets/asksage.webp" alt="AskSage logo" height="40"> asksage
 
 AskSage provider shims for [llm-rosetta](https://github.com/Oaklight/llm-rosetta), delivered as an **extension** (`llm_rosetta_ext.asksage`).
 
@@ -144,7 +144,7 @@ and never calls upstream.
 ## Install
 
 ```bash
-pip install "git+https://github.com/<owner>/llm-rosetta-ext-argonne@asksage/v0.4.2#subdirectory=packages/asksage"
+pip install "git+https://github.com/Oaklight/llm-rosetta-ext-argonne@asksage/v0.4.2#subdirectory=packages/asksage"
 # or, from a built wheel:
 llm-rosetta ext install <wheel>
 ```

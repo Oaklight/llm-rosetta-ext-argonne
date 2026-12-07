@@ -34,8 +34,8 @@ _BANNER = """#!/usr/bin/env python3
 # Standalone by design: standard library only, no llm-rosetta import, so this
 # file runs from a download with no install step:
 #
-#   curl -fsSLO https://raw.githubusercontent.com/<owner>/llm-rosetta-ext-argonne/main/scripts/argo-tunnel.py
-#   python argo-tunnel.py auth pding --target lambda5.cels.anl.gov
+#   curl -fsSLO https://raw.githubusercontent.com/Oaklight/llm-rosetta-ext-argonne/main/scripts/argo-tunnel.py
+#   python argo-tunnel.py auth [username] --target homes.cels.anl.gov
 """
 
 

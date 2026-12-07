@@ -1,4 +1,4 @@
-# alcf
+# <img src="https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/alcf/assets/alcf.svg" alt="ALCF logo" height="40"> alcf
 
 ALCF (Argonne Leadership Computing Facility) provider shims for [llm-rosetta](https://github.com/Oaklight/llm-rosetta), delivered as an **extension** (`llm_rosetta_ext.alcf`).
 
@@ -63,7 +63,7 @@ mint failure, not as a wrong key.
 ## Install
 
 ```bash
-pip install "git+https://github.com/<owner>/llm-rosetta-ext-argonne@alcf/v0.4.0#subdirectory=packages/alcf"
+pip install "git+https://github.com/Oaklight/llm-rosetta-ext-argonne@alcf/v0.4.0#subdirectory=packages/alcf"
 # or, from a built wheel:
 llm-rosetta ext install <wheel>
 ```

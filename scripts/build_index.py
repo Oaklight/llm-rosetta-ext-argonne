@@ -25,7 +25,7 @@ Needs an llm-rosetta core that has ``llm_rosetta.extensions`` on ``PYTHONPATH``
 or installed.  Run from the repo root::
 
     python scripts/build_index.py --out dist \\
-        --base-url https://github.com/<owner>/<repo>/releases/download/<tag> \\
+        --base-url https://github.com/Oaklight/llm-rosetta-ext-argonne/releases/download/<tag> \\
         [--previous previous-index.json] [id ...]
 
 With ``--relative`` the URLs are the wheel file names, which resolve against the
