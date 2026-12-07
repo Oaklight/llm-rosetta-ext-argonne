@@ -8,15 +8,16 @@ The `alcf_*` shims left llm-rosetta core in 0.14.0 ([#666](https://github.com/Oa
 
 The names follow the parent's canonical `alcf_<cluster>--<format>` spelling: the
 cluster sits in the provider segment and the segment after `--` is always the API
-format. All three clusters declare `group: alcf`, so the admin provider picker
+format. All four clusters declare `group: alcf`, so the admin provider picker
 shows a single `alcf` top level whose rows read `metis · chat_completions`,
-`minerva · chat_completions` and `sophia · chat_completions`.
+`minerva · chat_completions`, `sophia · chat_completions` and `tara · chat_completions`.
 
 | Shim | Base | Endpoint |
 |:---|:---|:---|
 | `alcf_metis--chat_completions` | `chat_completions` | `https://inference-api.alcf.anl.gov/resource_server/metis/api/v1` |
 | `alcf_minerva--chat_completions` | `chat_completions` | `https://inference-api.alcf.anl.gov/resource_server/minerva/api/v1` |
 | `alcf_sophia--chat_completions` | `chat_completions` | `https://inference-api.alcf.anl.gov/resource_server/sophia/vllm/v1` |
+| `alcf_tara--chat_completions` | `chat_completions` | `https://inference-api.alcf.anl.gov/resource_server/tara/api/v1` |
 
 The pre-rename spellings (`alcf--metis`, `alcf--minerva`, `alcf--sophia`) no
 longer resolve; use the canonical names above.
@@ -27,7 +28,7 @@ Model ID slugs come from a shared `model_list_transform` (framework-aware filter
 
 The Globus grant *is* this vendor's credential, and the package ships the
 exchange that owns it: `auth.py`, beside the vendor manifest, so
-all three clusters authenticate alike. There is no static key and no argv: a
+all four clusters authenticate alike. There is no static key and no argv: a
 shim ships one form of its credential exchange.
 
 The first sign-in is interactive and happens once per provider:
@@ -84,6 +85,8 @@ python -m pytest packages/alcf/tests
 ## Live verification
 
 No dated live-verification record was kept in the old README. `sophia/llm/provider.yaml` notes that the effort ladder was verified live 2026-10-13 with openai/gpt-oss-120b, issue #961.
+
+`tara/llm/provider.yaml` records probes run 2026-12-06 against `https://inference-api.alcf.anl.gov/resource_server/tara/api/v1` and its `/models` catalog: `reasoning`→`reasoning_content` rename confirmed on streaming and batch responses for `inkling-bf16`, `nemotron-3-ultra`, `muse-spark-bf16` and `openai/gpt-oss-120b`; per-model `reasoning_effort` acceptance is encoded in `model_overrides` and gpt-oss is held to its published low..high ladder; tool calls round-trip for inkling/nemotron/muse-spark; `developer` role and `null` content round-trip accepted; harmony tool-call tokens observed on gpt-oss.
 
 ## License
 

@@ -9,13 +9,13 @@ import yaml
 
 from llm_rosetta.api import get_shim
 
-_CLUSTERS = ("metis", "minerva", "sophia")
+_CLUSTERS = ("metis", "minerva", "sophia", "tara")
 _SHIMS = tuple(f"alcf_{cluster}--chat_completions" for cluster in _CLUSTERS)
 
-# The three clusters share one admin top level; `display_name` is this shim's own
+# The four clusters share one admin top level; `display_name` is this shim's own
 # row label inside it (rendered as "<display_name> · chat_completions").
 _GROUP = "alcf"
-_DISPLAY_NAMES = {"metis", "minerva", "sophia"}
+_DISPLAY_NAMES = {"metis", "minerva", "sophia", "tara"}
 
 _PROVIDERS_DIR = Path(__file__).resolve().parents[1]
 
@@ -57,7 +57,7 @@ def test_a_leaf_declares_only_its_own_facts(cluster):
     assert {"group", "group_label", "logo"}.isdisjoint(cfg)
 
 
-def test_the_manifest_gives_the_three_clusters_one_group(_registered):
+def test_the_manifest_gives_the_four_clusters_one_group(_registered):
     assert {get_shim(name).group for name in _SHIMS} == {_GROUP}
     assert {get_shim(name).group_label for name in _SHIMS} == {"ALCF"}
     assert {get_shim(name).display_name for name in _SHIMS} == _DISPLAY_NAMES

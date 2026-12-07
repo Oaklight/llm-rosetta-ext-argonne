@@ -1,0 +1,47 @@
+name: alcf_tara--chat_completions
+model_type: llm
+format: chat_completions
+# `display_name` is this shim's label inside the vendor's group (inherited from
+# ../../provider.yaml), rendered as "tara · chat_completions".
+display_name: tara
+
+connection:
+  base_url: https://inference-api.alcf.anl.gov/resource_server/tara/api/v1
+  models_path: https://inference-api.alcf.anl.gov/resource_server/tara/models
+
+tools:
+  custom_tools: true
+reasoning:
+  effort_field: reasoning_effort
+  # Measured 2026-12-06 against live chat probes of every Tara model:
+  #   inkling-*, nemotron-3-ultra, nemotron-35-super-vl, gemma-4-31B-it-262k:
+  #     none, minimal, low, medium, high, xhigh, max all return 200.
+  #   beam-1.0-fp8: minimal..max accepted; `none` returns 400.
+  #   muse-spark-bf16: low, medium, high, xhigh accepted; none, minimal,
+  #     and max return 400.
+  #   gpt-oss-120b/20b and mistral-large-4: only low, medium, high;
+  #     everything else returns 400 (gpt-oss: "Harmony" error).
+  effort_range: [low, high]
+  model_overrides:
+    inkling-bf16:
+      effort_range: [none, max]
+    inkling-2-small:
+      effort_range: [none, max]
+    muse-spark-bf16:
+      effort_range: [low, xhigh]
+    nemotron-3-ultra:
+      effort_range: [none, max]
+    nemotron-35-super-vl:
+      effort_range: [none, max]
+    google/gemma-4-31B-it-262k:
+      effort_range: [none, max]
+    beam-1.0-fp8:
+      effort_range: [minimal, max]
+    gpt-oss-120b:
+      effort_range: [low, high]
+    openai/gpt-oss-120b:
+      effort_range: [low, high]
+    openai/gpt-oss-20b:
+      effort_range: [low, high]
+    mistral-large-4:
+      effort_range: [low, high]
