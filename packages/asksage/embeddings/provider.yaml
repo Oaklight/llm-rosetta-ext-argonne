@@ -13,7 +13,7 @@ logo: https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages
 # the bare tail: the gateway builds `{base_url}{default_path}`.  Declaring the
 # catalogue path `/v1/embeddings` here would append a second `/v1`.
 connection:
-  base_url: https://api.asksage.ai/server/openai/v1
+  base_url: https://api.asksage.anl.gov/server/openai/v1
   default_path: /embeddings
 
 # Gateway: this leaf inherits the manifest's `token_command`, so the endpoint

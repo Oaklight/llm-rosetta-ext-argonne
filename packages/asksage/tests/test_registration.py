@@ -19,9 +19,15 @@ _SHIMS = {
     "asksage--embeddings": "openai",
 }
 
-#: Every leaf forwards to the vendor's host; only the lane root below it
-#: distinguishes them.
-_EXPECTED_HOST = "https://api.asksage.ai"
+#: Every leaf forwards to the Argonne AskSage deployment; only the lane root
+#: below it distinguishes them.
+_EXPECTED_HOST = "https://api.asksage.anl.gov"
+
+_OPENAI_LANES = (
+    "asksage--chat_completions",
+    "asksage--open_responses",
+    "asksage--embeddings",
+)
 
 
 @pytest.fixture()
@@ -35,7 +41,7 @@ def test_registers_asksage_shim(_registered, name, base):
     shim = get_shim(name)
     assert shim is not None
     assert shim.format == base
-    assert shim.connection.base_url.startswith("https://api.asksage.ai/")
+    assert shim.connection.base_url.startswith(f"{_EXPECTED_HOST}/")
     assert shim.connection.api_key_env == "ASKSAGE_API_KEY"
 
 
@@ -46,13 +52,21 @@ def test_google_generate_overrides_auth_header(_registered):
 
 
 @pytest.mark.parametrize("name", sorted(_SHIMS))
-def test_every_leaf_stays_on_the_asksage_host(_registered, name):
-    """A leaf's base URL is the vendor host plus its own lane root."""
+def test_every_leaf_stays_on_the_anl_host(_registered, name):
+    """A leaf's base URL is the Argonne host plus its own lane root."""
     shim = get_shim(name)
     assert shim is not None
     base_url = shim.connection.base_url
     assert base_url is not None
     assert base_url.startswith(f"{_EXPECTED_HOST}/server/")
+
+
+@pytest.mark.parametrize("name", _OPENAI_LANES)
+def test_the_openai_lanes_share_the_anl_openai_root(_registered, name):
+    """The OpenAI-compatible lanes use the deployment root handed to this repo."""
+    shim = get_shim(name)
+    assert shim is not None
+    assert shim.connection.base_url == f"{_EXPECTED_HOST}/server/openai/v1"
 
 
 def test_the_embeddings_leaf_is_a_typed_endpoint(_registered):
