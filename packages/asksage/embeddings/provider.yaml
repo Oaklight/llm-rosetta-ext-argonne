@@ -12,9 +12,16 @@ logo: https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages
 # `base_url` carries `/openai/v1`, like the sibling chat lane, so the path is
 # the bare tail: the gateway builds `{base_url}{default_path}`.  Declaring the
 # catalogue path `/v1/embeddings` here would append a second `/v1`.
+#
+# The embeddings lane has no model-list endpoint of its own.  Model discovery
+# reads the deployment's enriched catalogue; the transform beside this leaf
+# returns the documented embedding ids and appends any embedding models a
+# later catalogue adds.  The catalogue URL is absolute, so a provider on
+# another deployment must override `models_path` too.
 connection:
   base_url: https://api.asksage.anl.gov/server/openai/v1
   default_path: /embeddings
+  models_path: https://api.asksage.anl.gov/server/get-models?format=full
 
 # Gateway: this leaf inherits the manifest's `token_command`, so the endpoint
 # authenticates with the credential minted from ASKSAGE_API_KEY.  Declare the

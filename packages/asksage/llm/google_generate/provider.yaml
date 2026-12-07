@@ -6,6 +6,12 @@ logo: https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages
 # This extension targets the Argonne AskSage deployment.  Override `base_url`
 # with https://api.asksage.ai/server/google/v1beta to reach the public
 # deployment.
+#
+# The Google lane has no `GET /v1beta/models` endpoint.  Model discovery reads
+# the deployment's enriched catalogue instead; the transform beside this file
+# keeps only the Gemini ids this lane serves.  The catalogue URL is absolute,
+# so a provider on another deployment must override `models_path` too.
 connection:
   base_url: https://api.asksage.anl.gov/server/google/v1beta
   auth_header: x-access-tokens
+  models_path: https://api.asksage.anl.gov/server/get-models?format=full

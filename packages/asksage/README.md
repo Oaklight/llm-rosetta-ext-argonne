@@ -31,15 +31,34 @@ body rather than a Messages envelope, so an ANL provider should use
 `asksage--chat_completions` and let the gateway convert the client's Messages
 request into the upstream chat lane.
 
+### Model discovery
+
+The OpenAI-compatible chat and Responses lanes use `GET /openai/v1/models`;
+the Messages lane uses `GET /anthropic/v1/models`.  The Google lane has no
+`GET /v1beta/models`, and the embeddings lane has no list endpoint at all, so
+both read the native catalogue at `GET /server/get-models?format=full`.
+
+The Google transform keeps only `google-gemini-*` entries.  The catalogue's
+other Google-vendor rows are Claude on Vertex AI and Veo, which this
+`generateContent` lane does not serve.  The embeddings transform always offers
+the documented `text-embedding-3-small`, `text-embedding-3-large` and
+`text-embedding-ada-002`, then appends any embedding model a later catalogue
+adds.
+
+The catalogue URL is absolute because it sits above the lane root.  A provider
+that overrides `base_url` for the public deployment must override the
+provider's `models_path` as well, for example
+`https://api.asksage.ai/server/get-models?format=full`.
+
 The pre-0.14 spellings `asksage--openai_chat`, `asksage--openai_responses` and
 `asksage--anthropic` no longer resolve: this package registers the canonical
 names only. Update a legacy spelling to the canonical name above.
 
 All use AskSage's API-key env `ASKSAGE_API_KEY`; the `google_generate` leaf
 overrides the auth header to `x-access-tokens`, the `chat_completions` and
-`open_responses` leaves add field renames, and the `embeddings` leaf declares
-only its base URL and path. Unlike the argo/alcf packages, these transforms use
-only absolute imports.
+`open_responses` leaves add field renames, and the `google_generate` and
+`embeddings` leaves add model-catalogue filters. The shim transforms import
+core through absolute names.
 
 ## Credentials
 
@@ -125,7 +144,7 @@ and never calls upstream.
 ## Install
 
 ```bash
-pip install "git+https://github.com/<owner>/llm-rosetta-ext-argonne@asksage/v0.4.1#subdirectory=packages/asksage"
+pip install "git+https://github.com/<owner>/llm-rosetta-ext-argonne@asksage/v0.4.2#subdirectory=packages/asksage"
 # or, from a built wheel:
 llm-rosetta ext install <wheel>
 ```
@@ -149,6 +168,8 @@ The embeddings tests import `llm_rosetta_gateway`, so run them where the gateway
 ## Live verification
 
 Measured 2026-11-06 against the ANL deployment (the `messages` path and the raw-key behaviour above); `llm/messages/provider.yaml` also records a probe of 2026-10-13, and `llm/open_responses/provider.yaml` a verification of 2026-10-12 (issue #899).
+
+Measured 2026-12-07 against the ANL deployment: `GET /server/get-models?format=full` returned 121 models, 30 of them with `vendor: Google`, and 16 with the `google-gemini-*` prefix this lane serves. No embedding models were listed, so the embeddings catalogue uses the documented baseline above. The Google lane returned 404 for `GET /server/google/v1beta/models`.
 
 ## License
 
