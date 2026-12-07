@@ -116,6 +116,9 @@ Run the tunnel on the Docker host, not inside the gateway container. The
 container cannot use the host's `127.0.0.1`, and the tunnel needs the host's
 SSH keys and an interactive terminal for Duo.
 
+The tunnel does not need `llm-rosetta` or this extension installed. Use either
+form below; both write the same tunnel profile and accept the same options.
+
 The gateway must connect to the host address on its default route. The admin
 panel shows it as **Host IP** under Network Diagnostics. For a Linux default
 bridge, read the same value from Docker:
@@ -125,7 +128,9 @@ HOST_IP=$(docker network inspect bridge \
   --format '{{(index .IPAM.Config 0).Gateway}}')
 ```
 
-Authenticate on the host and bind the forward to that address:
+Authenticate on the host and bind the forward to that address.
+
+With the extension installed:
 
 ```bash
 llm-rosetta argo tunnel auth pding \
@@ -133,6 +138,19 @@ llm-rosetta argo tunnel auth pding \
   --bind "$HOST_IP"
 llm-rosetta argo tunnel proxy-url
 ```
+
+Without `llm-rosetta`, use the standalone file:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/<owner>/llm-rosetta-ext-argonne/main/scripts/argo-tunnel.py
+python argo-tunnel.py auth pding \
+  --target lambda5.cels.anl.gov \
+  --bind "$HOST_IP"
+python argo-tunnel.py proxy-url
+```
+
+The standalone file needs Python 3.10+ and `ssh`; it imports only the standard
+library.
 
 `auth` stores `--bind` in the tunnel profile; later `start`, `status` and
 `stop` reuse it. If the gateway uses a Compose network instead of the default
@@ -151,6 +169,8 @@ host with:
 
 ```bash
 llm-rosetta argo tunnel status
+# or, without the CLI:
+python argo-tunnel.py status
 ```
 
 On a Linux host with ufw, allow the Docker bridge range to reach the port:
