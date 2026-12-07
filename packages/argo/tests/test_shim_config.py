@@ -7,7 +7,6 @@ import pytest
 from llm_rosetta.api import get_shim
 
 
-
 @pytest.fixture(autouse=True)
 def _registered(register):
     register("argo")
@@ -69,3 +68,27 @@ def test_messages_shim_declares_soft_error_patterns():
     pattern = shim.soft_error_patterns[0]
     assert "AUTHENTICATION NOTICE FROM ARGO" in pattern.pattern
     assert pattern.status_code == 403
+
+
+def test_embeddings_lane_resolves_to_the_argo_endpoint():
+    """A provider's typed lane reaches the OpenAI-compatible embeddings path."""
+    from llm_rosetta_gateway.config import GatewayConfig
+
+    raw: dict = {
+        "providers": {
+            "argo": {
+                "shim": "argo--chat_completions",
+                "api_key": "x",
+                "embeddings_shim": "argo--embeddings",
+            }
+        },
+        "models": {},
+    }
+
+    cfg = GatewayConfig(raw)
+    info = cfg.embeddings_provider_infos["argo"]
+
+    assert (
+        info.upstream_url("argo:text-embedding-3-small")
+        == "https://apps.inside.anl.gov/argoapi/v1/embeddings"
+    )
