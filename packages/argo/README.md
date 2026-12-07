@@ -110,6 +110,74 @@ Then point the Argo provider's `proxy` field at that URL:
 hostname the TLS certificate is checked against. A local forward would answer
 on `127.0.0.1` and fail verification.
 
+### Docker deployment
+
+Run the tunnel on the Docker host, not inside the gateway container. The
+container cannot use the host's `127.0.0.1`, and the tunnel needs the host's
+SSH keys and an interactive terminal for Duo.
+
+The gateway must connect to the host address on its default route. The admin
+panel shows it as **Host IP** under Network Diagnostics. For a Linux default
+bridge, read the same value from Docker:
+
+```bash
+HOST_IP=$(docker network inspect bridge \
+  --format '{{(index .IPAM.Config 0).Gateway}}')
+```
+
+Authenticate on the host and bind the forward to that address:
+
+```bash
+llm-rosetta argo tunnel auth pding \
+  --target lambda5.cels.anl.gov \
+  --bind "$HOST_IP"
+llm-rosetta argo tunnel proxy-url
+```
+
+`auth` stores `--bind` in the tunnel profile; later `start`, `status` and
+`stop` reuse it. If the gateway uses a Compose network instead of the default
+bridge, use the Host IP from Network Diagnostics; its gateway is usually a
+different `172.x.0.1` address.
+
+Set the provider proxy to the printed URL:
+
+```jsonc
+"proxy": "socks5://172.17.0.1:10801"
+```
+
+Do not use `socks5://127.0.0.1:10801` in the container. The exchange treats a
+non-loopback proxy as remote and does not probe it, so check the forward on the
+host with:
+
+```bash
+llm-rosetta argo tunnel status
+```
+
+On a Linux host with ufw, allow the Docker bridge range to reach the port:
+
+```bash
+sudo ufw allow from 172.16.0.0/12 to any port 10801 proto tcp \
+  comment 'Argo SOCKS for Docker'
+```
+
+For Docker Desktop, use `socks5://host.docker.internal:10801` in the provider
+entry. The tunnel must listen on an address Docker Desktop can reach; if the
+default loopback bind is not reachable, bind to a host interface address and
+use that address instead.
+
+If the gateway can use host networking, that removes the address translation:
+
+```bash
+docker run --network host \
+  -v /path/to/config:/config \
+  oaklight/llm-rosetta-gateway
+```
+
+Keep the tunnel's default `127.0.0.1:10801`, and set the provider proxy to
+`socks5://127.0.0.1:10801`. Host networking is available on Docker Engine for
+Linux and on Docker Desktop 4.34+ with the feature enabled. With Compose, set
+`network_mode: host` and remove `ports`.
+
 ### What the admin panel shows
 
 The shim ships an `auth.py` exchange beside its vendor manifest, so the Auth
@@ -245,10 +313,8 @@ The defaults are the Argonne pair: `homes.cels.anl.gov` through
 - **Two goals need two masters.** The control socket path is derived from the
   target, the jump host and the port, so a second target does not silently
   reuse the first one's session.
-- **Containers.** An image cannot see the host's control socket or its
-  `127.0.0.1`. Bind the forward to the host's bridge address
-  (`--bind 172.17.0.1`) and point `proxy` at it. Never bind `0.0.0.0`: SOCKS5
-  here has no authentication.
+- **Containers.** See [Docker deployment](#docker-deployment). Never bind
+  `0.0.0.0`: SOCKS5 here has no authentication.
 
 ## Requirements
 
