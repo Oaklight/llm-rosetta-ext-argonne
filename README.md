@@ -6,13 +6,15 @@
 
 ## Extensions
 
-| Id | What it talks to | Shims | Maturity |
-|---|---|---|---|
-| [`argo`](packages/argo) | Argo, `https://apps.inside.anl.gov/argoapi` (reachable only inside the Argonne network, or through the SSH tunnel) | `argo--chat_completions`, `argo--messages`, `argo--open_responses`; also the `llm-rosetta argo tunnel` command | experimental |
-| [`alcf`](packages/alcf) | ALCF Inference Service, `https://inference-api.alcf.anl.gov/resource_server/...` (Globus sign-in) | `alcf_metis--chat_completions`, `alcf_minerva--chat_completions`, `alcf_sophia--chat_completions` | experimental |
-| [`asksage`](packages/asksage) | AskSage, `https://api.asksage.ai/server/...` (the ANL deployment uses `api.asksage.anl.gov`) | `asksage--chat_completions`, `asksage--open_responses`, `asksage--messages`, `asksage--google_generate`, `asksage--embeddings` | experimental |
+<!-- extensions:start -->
+| Logo | Id | Name | Summary | Shims | Maturity |
+|---|---|---|---|---|---|
+| <img src="https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/alcf/assets/alcf.svg" alt="" width="20" height="20"> | [`alcf`](packages/alcf) | ALCF (Argonne Leadership Computing Facility) | ALCF inference shims for the Metis, Minerva, Sophia and Tara clusters, with the Globus sign-in exchange. | `alcf_metis--chat_completions`, `alcf_minerva--chat_completions`, `alcf_sophia--chat_completions`, `alcf_tara--chat_completions` | experimental |
+| <img src="https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/argo/assets/argo.svg" alt="" width="20" height="20"> | [`argo`](packages/argo) | Argo (Argonne) | Argo (Argonne) chat_completions, messages, open_responses and embeddings shims, plus the `llm-rosetta argo tunnel` SSH tunnel command. | `argo--chat_completions`, `argo--messages`, `argo--open_responses`, `argo--embeddings` | experimental |
+| <img src="https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/asksage/assets/asksage.webp" alt="" width="20" height="20"> | [`asksage`](packages/asksage) | AskSage | AskSage (Argonne deployment) shims for the chat, responses, messages, Google generate and embeddings lanes, with the key-to-token exchange. | `asksage--chat_completions`, `asksage--google_generate`, `asksage--messages`, `asksage--open_responses`, `asksage--embeddings` | experimental |
+<!-- extensions:end -->
 
-Each folder's `README.md` documents its shims, credentials and caveats. `HANDOVER.md` is the maintainer's guide for this repository.
+Each folder's `README.md` documents its endpoints, credentials and caveats. This table is generated from the manifests by `scripts/gen_readme_table.py`; CI fails when it is stale. `HANDOVER.md` is the maintainer's guide for this repository.
 
 ## Install
 
