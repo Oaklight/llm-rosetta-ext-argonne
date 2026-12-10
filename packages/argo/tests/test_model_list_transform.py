@@ -4,8 +4,11 @@ from __future__ import annotations
 
 
 from llm_rosetta_ext.argo.model_utils import (
+    chat_model_list_transform,
     embeddings_model_list_transform,
+    messages_model_list_transform,
     model_list_transform,
+    open_responses_model_list_transform,
 )
 
 
@@ -151,3 +154,27 @@ class TestEmbeddingsModelListTransform:
 
         assert ids == []
         assert upstream == {}
+
+
+CATALOGUE = [
+    {"id": "GPT-4o", "internal_id": "gpt4o", "owned_by": "openai"},
+    {"id": "Claude Opus 5", "internal_id": "claudeopus5", "owned_by": "anthropic"},
+    {"id": "Gemini 2.5 Pro", "internal_id": "gemini25pro", "owned_by": "google"},
+    {"id": "Text Embedding 3 Small", "internal_id": "v3small", "owned_by": "openai"},
+    {"id": "Pass-through", "internal_id": "passthrough"},
+]
+
+
+def test_chat_lane_keeps_openai_and_google_only():
+    ids, _ = chat_model_list_transform(CATALOGUE)
+    assert ids == ["argo:gpt-4o", "argo:gemini-2.5-pro", "argo:pass-through"]
+
+
+def test_messages_lane_keeps_claude_only():
+    ids, _ = messages_model_list_transform(CATALOGUE)
+    assert ids == ["argo:claude-opus-5"]
+
+
+def test_responses_lane_keeps_openai_only():
+    ids, _ = open_responses_model_list_transform(CATALOGUE)
+    assert ids == ["argo:gpt-4o"]

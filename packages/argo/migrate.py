@@ -52,8 +52,11 @@ DEFAULT_PORT = 44497
 LANES = (
     ("argo-chat", "argo--chat_completions", "/v1"),
     ("argo-messages", "argo--messages", ""),
-    ("argo-responses", "argo--open_responses", ""),
+    ("argo-responses", "argo--open_responses", "/v1"),
 )
+#: The OpenAI-format embeddings lane.  It is a provider only; embedding models
+#: are added in the admin panel or with ``--models``-style declarations.
+EMBEDDINGS = ("argo-embeddings", "argo--embeddings", "/v1")
 #: The extension index and the selectors the gateway installs on start.
 EXTENSIONS = {"sources": ["argonne"], "install": ["argonne:argo"]}
 
@@ -175,6 +178,11 @@ def build_document(legacy: Mapping[str, Any]) -> dict[str, Any]:
             "api_key": user,
             "base_url": base + suffix,
         }
+    providers[EMBEDDINGS[0]] = {
+        "embeddings_shim": EMBEDDINGS[1],
+        "api_key": user,
+        "base_url": base + EMBEDDINGS[2],
+    }
 
     server: dict[str, Any] = {
         "host": str(legacy.get("host") or DEFAULT_HOST),

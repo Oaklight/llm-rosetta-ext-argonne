@@ -21,6 +21,11 @@ patterns, and field/schema transforms (Gemini-via-Argo quirks, model-ID mapping)
 `argo--embeddings` serves the OpenAI-compatible embeddings lane and filters the
 shared `/argoapi/v1/models` catalogue down to the embedding models it serves.
 
+The three chat-facing shims expose different slices of that same catalogue:
+chat offers OpenAI and Google models, messages only Anthropic Claude, and
+open_responses only OpenAI. The filters live in `model_utils.py`, so the admin
+never offers a model on an endpoint that would refuse it.
+
 ## Install
 
 ```bash
@@ -37,9 +42,13 @@ llm-rosetta discovers the extension through the `llm_rosetta.extensions` entry p
 that move that deployment onto the gateway:
 
 ```bash
+llm-rosetta argo init    [--user NAME] [--models MODEL] [--proxy URL] [--output PATH] [--force]
 llm-rosetta argo migrate [config.yaml] [--output PATH] [--force] [--proxy URL] [--print]
 llm-rosetta argo config  [--path|--show|--edit] [PATH]
 ```
+
+`init` writes the three chat providers plus the embeddings provider, and no
+models by default; name one with `--models` or add models in the admin panel.
 
 `migrate` reads `config.yaml` (or the old search paths) and merges one provider
 per Argo lane, the models it can name and the `extensions.install` declaration

@@ -49,9 +49,15 @@ def test_migrate_writes_a_gateway_config_and_prints_the_start_command(
         "argo-chat",
         "argo-messages",
         "argo-responses",
+        "argo-embeddings",
     }
+    assert (
+        document["providers"]["argo-embeddings"]["embeddings_shim"]
+        == "argo--embeddings"
+    )
     assert document["providers"]["argo-chat"]["api_key"] == "alice"
     assert document["providers"]["argo-chat"]["base_url"].endswith("/argoapi/v1")
+    assert document["providers"]["argo-responses"]["base_url"].endswith("/argoapi/v1")
     assert document["server"] == {"host": "127.0.0.1", "port": 44497}
     assert "gpt-5.4-nano" in document["models"]
     assert oct(out.stat().st_mode & 0o777) == "0o600"

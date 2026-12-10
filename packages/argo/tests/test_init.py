@@ -35,7 +35,7 @@ def test_no_input_without_a_user_is_refused() -> None:
 
 def test_answers_fill_the_missing_flags() -> None:
     args = init.build_parser().parse_args([])
-    answers = iter(["me", "", "argo:gpt-4o", "socks5://h:1"])
+    answers = iter(["me", "", "socks5://h:1"])
 
     def ask(prompt: str, default: str | None) -> str:
         value = next(answers, "")
@@ -46,7 +46,7 @@ def test_answers_fill_the_missing_flags() -> None:
     assert legacy["user"] == "me"
     assert "host" not in legacy and "port" not in legacy
     assert legacy["argo_base_url"] == "https://apps.inside.anl.gov/argoapi"
-    assert legacy["default_chat_model"] == "argo:gpt-4o"
+    assert legacy["default_chat_model"] == ""
     assert legacy["proxy"] == "socks5://h:1"
 
 

@@ -85,3 +85,47 @@ def _is_embedding_entry(entry: dict) -> bool:
     display = raw_id.lower() if isinstance(raw_id, str) else ""
     internal = internal_id.lower() if isinstance(internal_id, str) else ""
     return "embedding" in display or internal in _EMBEDDING_INTERNAL_IDS
+
+
+def _owned_by(entry: dict) -> str:
+    """Return the vendor Argo attributes one catalogue entry to."""
+    value = entry.get("owned_by")
+    return value.lower() if isinstance(value, str) else ""
+
+
+def chat_model_list_transform(raw_entries: list[dict]) -> tuple[list[str], dict[str, str]]:
+    """Return the Chat-completions lane's models.
+
+    Argo serves OpenAI and Google models on ``/v1/chat/completions``; Claude
+    is reached through ``/v1/messages`` instead, and embedding entries have
+    their own lane.
+    """
+    return model_list_transform(
+        [
+            entry
+            for entry in raw_entries
+            if not _is_embedding_entry(entry) and _owned_by(entry) != "anthropic"
+        ]
+    )
+
+
+def messages_model_list_transform(
+    raw_entries: list[dict],
+) -> tuple[list[str], dict[str, str]]:
+    """Return the Messages lane's models: Anthropic Claude only."""
+    return model_list_transform(
+        [entry for entry in raw_entries if _owned_by(entry) == "anthropic"]
+    )
+
+
+def open_responses_model_list_transform(
+    raw_entries: list[dict],
+) -> tuple[list[str], dict[str, str]]:
+    """Return the Responses lane's models: OpenAI only."""
+    return model_list_transform(
+        [
+            entry
+            for entry in raw_entries
+            if _owned_by(entry) == "openai" and not _is_embedding_entry(entry)
+        ]
+    )

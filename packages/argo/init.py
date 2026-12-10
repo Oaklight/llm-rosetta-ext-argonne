@@ -53,7 +53,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--user", help="ANL account name (the Argo API key)")
     parser.add_argument("--base-url", help="Argo API base URL")
     parser.add_argument(
-        "--model", help="default chat model, offered on all three Argo lanes"
+        "--models",
+        "--model",
+        dest="model",
+        help="default chat model, offered on all three Argo lanes",
     )
     parser.add_argument(
         "--proxy",
@@ -102,9 +105,7 @@ def collect(args: argparse.Namespace, ask: Ask) -> dict[str, Any]:
         or answer("Argo API base URL", migrate.DEFAULT_BASE_URL)
         or migrate.DEFAULT_BASE_URL
     )
-    model = args.model
-    if model is None and not args.no_input:
-        model = answer("Default chat model (blank for none)", "") or ""
+    model = args.model or ""
     proxy = args.proxy
     if proxy is None and not args.no_input:
         proxy = answer("Tunnel proxy URL (blank for direct)", "") or ""
