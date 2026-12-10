@@ -63,7 +63,7 @@ mint failure, not as a wrong key.
 ## Commands
 
 ```bash
-llm-rosetta alcf init   [--cluster NAME]... [--model CLUSTER:ID]... [--fetch] [--output PATH] [--force]
+llm-rosetta alcf init   [--cluster NAME]... [--models CLUSTER:ID]... [--output PATH] [--force]
 llm-rosetta alcf config [PATH] [--path|--show|--edit]
 llm-rosetta alcf login  [--provider NAME]
 llm-rosetta alcf models [--cluster NAME]... [--json]
@@ -72,9 +72,9 @@ llm-rosetta alcf models [--cluster NAME]... [--json]
 `init` merges one provider per selected cluster (all four by default) into the
 gateway's single `<ROOT>/config.jsonc`. Other vendors, models and the gateway's
 `server` section are kept; `--force` replaces the file instead of merging.
-`--model` declares an id on a cluster, and `--fetch` asks each selected cluster
-for its catalogue once a sign-in exists. Merging rewrites the file, so comments
-in an existing config are not preserved.
+`--models` declares an id on a cluster; with no flag `init` writes providers
+only, and models are added in the admin panel or with `alcf models` discovery.
+Merging rewrites the file, so comments in an existing config are not preserved.
 
 `config` prints the ALCF subset, `--path` prints where it lives, and `--edit`
 opens the shared config in `$EDITOR`.

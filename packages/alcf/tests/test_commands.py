@@ -236,3 +236,61 @@ def test_an_http_error_carries_the_upstream_explanation(monkeypatch) -> None:
     assert "401" in str(caught.value)
     assert "high-assurance timeout" in str(caught.value)
     assert "token" not in str(caught.value)
+
+
+def test_ctrl_c_is_reported_and_exits_130(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+
+    class _Interrupted(_Exchange):
+        def login(self, ctx):
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(commands, "AlcfGlobus", _Interrupted)
+
+    assert commands.login([]) == 130
+    assert "Cancelled." in capsys.readouterr().err
+
+
+def test_models_defaults_to_all_four_clusters(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    assert commands.init(["--cluster", "metis"]) == 0
+    capsys.readouterr()
+    monkeypatch.setattr(commands, "AlcfGlobus", lambda: _Exchange())
+    monkeypatch.setattr(
+        commands,
+        "_get_json",
+        lambda url, token: [
+            {"id": url.rsplit("/", 2)[1] + "-api", "framework": "api"},
+            {"id": url.rsplit("/", 2)[1] + "-vllm", "framework": "vllm"},
+        ],
+    )
+
+    assert commands.models(["--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert set(result) == {"metis", "minerva", "sophia", "tara"}
+    assert result["sophia"] == ["sophia-vllm"]
+
+
+def test_models_keeps_listing_when_one_cluster_is_unsigned(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+
+    class _PartlySignedIn(_Exchange):
+        def needs_interactive_setup(self, ctx) -> bool:
+            return ctx.provider == "alcf-tara"
+
+    monkeypatch.setattr(commands, "AlcfGlobus", _PartlySignedIn)
+    monkeypatch.setattr(
+        commands,
+        "_get_json",
+        lambda url, token: [{"id": "m", "framework": "api"}],
+    )
+
+    assert commands.models(["--json"]) == 1
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert set(result) == {"metis", "minerva", "sophia"}
+    assert "alcf-tara" in captured.err

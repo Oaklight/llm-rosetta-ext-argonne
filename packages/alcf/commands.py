@@ -248,16 +248,13 @@ def _init_parser() -> argparse.ArgumentParser:
         help="cluster to add; repeat for several (default: all four)",
     )
     parser.add_argument(
+        "--models",
         "--model",
+        dest="model",
         action="append",
         default=None,
         metavar="CLUSTER:ID",
-        help="model id to declare on a cluster; repeat as needed",
-    )
-    parser.add_argument(
-        "--fetch",
-        action="store_true",
-        help="ask each selected cluster for its model list (needs a sign-in)",
+        help="model id to declare on a cluster; repeat as needed (default: none)",
     )
     parser.add_argument(
         "--output",
@@ -272,7 +269,7 @@ def _init_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def init(argv: Sequence[str] | None = None) -> int:
+def _cmd_init(argv: Sequence[str] | None = None) -> int:
     """Add the ALCF providers and models to the gateway config."""
     args = _init_parser().parse_args(argv)
     clusters = list(dict.fromkeys(args.cluster or ORDER))
@@ -288,23 +285,6 @@ def init(argv: Sequence[str] | None = None) -> int:
         else _config.default_config_path()
     )
     document = _load_config(destination)
-    configured = _configured_providers(document)
-
-    if args.fetch:
-        for cluster in clusters:
-            try:
-                ids = fetch_models(
-                    cluster, configured.get(cluster), document=document
-                )
-            except NotSignedIn as exc:
-                print(f"{cluster}: {exc}", file=sys.stderr)
-                break
-            except CommandError as exc:
-                print(f"{cluster}: {exc}", file=sys.stderr)
-                continue
-            bucket = assigned.setdefault(cluster, [])
-            bucket.extend(model for model in ids if model not in bucket)
-
     incoming = _build_document(clusters, assigned)
     try:
         merged, skipped = _config.write_document(
@@ -376,7 +356,7 @@ def _config_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def config(argv: Sequence[str] | None = None) -> int:
+def _cmd_config(argv: Sequence[str] | None = None) -> int:
     """Print, locate or edit the ALCF part of the gateway config."""
     args = _config_parser().parse_args(argv)
     path = (
@@ -455,7 +435,7 @@ def _login_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def login(argv: Sequence[str] | None = None) -> int:
+def _cmd_login(argv: Sequence[str] | None = None) -> int:
     """Run the Globus sign-in and print a token-free summary."""
     args = _login_parser().parse_args(argv)
     document = _load_config(_config.default_config_path())
@@ -495,7 +475,7 @@ def _models_parser() -> argparse.ArgumentParser:
         action="append",
         choices=ORDER,
         default=None,
-        help="cluster to query; repeat for several (default: configured ones)",
+        help="cluster to query; repeat for several (default: all four)",
     )
     parser.add_argument(
         "--json", action="store_true", help="print one JSON object instead of a list"
@@ -503,16 +483,12 @@ def _models_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def models(argv: Sequence[str] | None = None) -> int:
+def _cmd_models(argv: Sequence[str] | None = None) -> int:
     """List the models each selected cluster serves."""
     args = _models_parser().parse_args(argv)
     document = _load_config(_config.default_config_path())
     configured = _configured_providers(document)
-    clusters = (
-        list(dict.fromkeys(args.cluster))
-        if args.cluster
-        else list(configured) or list(ORDER)
-    )
+    clusters = list(dict.fromkeys(args.cluster)) if args.cluster else list(ORDER)
 
     result: dict[str, list[str]] = {}
     failed = False
@@ -521,13 +497,12 @@ def models(argv: Sequence[str] | None = None) -> int:
             result[cluster] = fetch_models(
                 cluster, configured.get(cluster), document=document
             )
-        except NotSignedIn as exc:
-            print(f"{cluster}: {exc}", file=sys.stderr)
-            return 2
-        except CommandError as exc:
+        except (NotSignedIn, CommandError) as exc:
             print(f"{cluster}: {exc}", file=sys.stderr)
             failed = True
 
+    if not result:
+        return 2
     if args.json:
         print(json.dumps(result, indent=2))
     else:
@@ -538,6 +513,35 @@ def models(argv: Sequence[str] | None = None) -> int:
             for model in result[cluster]:
                 print(f"  {model}")
     return 1 if failed else 0
+
+
+def _guard(action, argv: Sequence[str] | None) -> int:
+    """Run *action*, turning Ctrl+C into the conventional 130 exit."""
+    try:
+        return action(argv)
+    except KeyboardInterrupt:
+        print("\nCancelled.", file=sys.stderr)
+        return 130
+
+
+def init(argv: Sequence[str] | None = None) -> int:
+    """Add the ALCF providers and models to the gateway config."""
+    return _guard(_cmd_init, argv)
+
+
+def config(argv: Sequence[str] | None = None) -> int:
+    """Print, locate or edit the ALCF part of the gateway config."""
+    return _guard(_cmd_config, argv)
+
+
+def login(argv: Sequence[str] | None = None) -> int:
+    """Run the Globus sign-in and print a token-free summary."""
+    return _guard(_cmd_login, argv)
+
+
+def models(argv: Sequence[str] | None = None) -> int:
+    """List the models each selected cluster serves."""
+    return _guard(_cmd_models, argv)
 
 
 #: Verb to callable; ``llm-rosetta alcf <verb> ...`` calls ``<verb>(argv)``.
