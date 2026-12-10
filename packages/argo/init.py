@@ -1,9 +1,12 @@
 """``llm-rosetta argo init``: create a gateway config interactively.
 
 This is the replacement for the old ``argo-proxy config init`` wizard.  It
-asks for the few facts the Argo lanes need (the ANL account, where to listen,
-the API base and an optional tunnel URL), builds the document with the same
-builder the migration uses, and writes it once.
+asks for the few facts the Argo lanes need (the ANL account, the API base and
+an optional tunnel URL), builds the document with the same builder the
+migration uses, and writes it once.
+
+The listening address and port are not part of it: they belong to the gateway
+that serves the document, not to the Argo lanes.
 
 The command never touches the old YAML and never starts anything.
 """
@@ -43,13 +46,11 @@ def build_parser() -> argparse.ArgumentParser:
         prog="llm-rosetta argo init",
         description=(
             "Create a gateway config for the Argo lanes, asking for the account "
-            "and the server settings. Writes once; never edits an existing file "
-            "unless --force is given."
+            "and the API settings. Writes once; never edits an existing file "
+            "unless --force is given. The gateway owns the listen address."
         ),
     )
     parser.add_argument("--user", help="ANL account name (the Argo API key)")
-    parser.add_argument("--host", help="bind address (default: 0.0.0.0)")
-    parser.add_argument("--port", type=int, help="bind port (default: 44497)")
     parser.add_argument("--base-url", help="Argo API base URL")
     parser.add_argument(
         "--model", help="default chat model, offered on all three Argo lanes"
@@ -94,15 +95,6 @@ def collect(args: argparse.Namespace, ask: Ask) -> dict[str, Any]:
     if not user:
         raise InitError("the ANL account name is required")
 
-    host = (
-        args.host
-        or answer("Listen address", migrate.DEFAULT_HOST)
-        or migrate.DEFAULT_HOST
-    )
-    try:
-        port = args.port or int(answer("Listen port", "44497") or 44497)
-    except ValueError as exc:
-        raise InitError("the listen port must be a number") from exc
     base_url = (
         args.base_url
         or answer("Argo API base URL", migrate.DEFAULT_BASE_URL)
@@ -118,8 +110,6 @@ def collect(args: argparse.Namespace, ask: Ask) -> dict[str, Any]:
     return {
         "config_version": "3",
         "user": user.strip(),
-        "host": host,
-        "port": port,
         "argo_base_url": base_url,
         "default_chat_model": model,
         "proxy": proxy,
@@ -145,6 +135,11 @@ def main(
     except (InitError, migrate.MigrationError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+
+    # The gateway decides where it listens; the Argo lanes only carry the
+    # account, the base URL and the optional tunnel.  ``migrate`` keeps the
+    # legacy host/port instead, because it reproduces an existing deployment.
+    document.pop("server", None)
 
     proxy = str(legacy.get("proxy") or "").strip()
     if proxy:
