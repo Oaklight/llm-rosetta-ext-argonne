@@ -144,17 +144,43 @@ and never calls upstream.
 ## Install
 
 ```bash
-pip install "git+https://github.com/Oaklight/llm-rosetta-ext-argonne@asksage/v0.4.2#subdirectory=packages/asksage"
+pip install "git+https://github.com/Oaklight/llm-rosetta-ext-argonne@asksage/v0.5.0#subdirectory=packages/asksage"
 # or, from a built wheel:
 llm-rosetta ext install <wheel>
 ```
 
 llm-rosetta discovers the extension through the `llm_rosetta.extensions` entry point and registers the `asksage--*` shims.
 
+## Migrating from asksage-proxy
+
+`asksage-proxy` 0.3 read a flat `config.yaml`. This extension ships the commands
+that move that deployment onto the gateway:
+
+```bash
+llm-rosetta asksage migrate [config.yaml] [--output PATH] [--force] [--print] [--no-probe]
+llm-rosetta asksage config  [--path|--show|--edit] [PATH]
+```
+
+`migrate` maps `api_keys` (or the deprecated `api_key`) to one provider per key,
+keeps the legacy weights on the model entries, maps the server URL, host, port
+and timeout, and writes `~/.config/llm-rosetta/asksage.jsonc` (mode 0600) with
+the `extensions.install` declaration for this package. It then prints the
+`llm-rosetta gateway serve` command, including `SSL_CERT_FILE` when the legacy
+file carried a `cert_path`. The model list comes from the old
+`available_models.json` cache; without it the command makes one free
+`GET /models` call unless `--no-probe` is given. The shims' token exchange still
+needs `ASKSAGE_TOKEN_EMAIL`.
+
+`config` prints the file, `--path` prints where it lives, and `--edit` opens it
+in `$EDITOR`.
+
+The old `asksage-proxy` command stops being a server in 1.0: it prints these
+steps and only runs the gateway when given `--run`.
+
 ## Requirements
 
 - Python >= 3.10
-- `llm-rosetta >= 0.14.0.dev40`
+- `llm-rosetta >= 0.14.0.dev56`
 - One of `ASKSAGE_TOKEN_API_KEY` / `ASK_SAGE_API` / `ASKSAGE_API_KEY` in the gateway's environment, for the shipped exchange to mint its token
 
 ## Tests
