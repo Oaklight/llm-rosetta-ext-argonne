@@ -1,7 +1,7 @@
 # One manifest per extension folder.  Draft schema: see AGENTS.md.
 id: argo
 name: Argo (Argonne)
-version: 0.4.0
+version: 0.5.0
 maturity: experimental
 requires:
   surface: 1
@@ -12,6 +12,12 @@ provides:
     tunnel:
       en: "Open and manage the SSH tunnel to the Argo endpoint."
       zh: "建立并管理通往 Argo 端点的 SSH 隧道。"
+    migrate:
+      en: "Translate a legacy argo-proxy config into a gateway config."
+      zh: "将旧的 argo-proxy 配置迁移为网关配置。"
+    config:
+      en: "Show, locate or edit the migrated gateway config."
+      zh: "查看、定位或编辑迁移后的网关配置。"
 summary:
-  en: "Argo (Argonne) chat_completions, messages, open_responses and embeddings shims, plus the `llm-rosetta argo tunnel` SSH tunnel command."
-  zh: "Argo(阿贡)的 chat_completions、messages、open_responses、embeddings shim,另附 `llm-rosetta argo tunnel` SSH 隧道命令。"
+  en: "Argo (Argonne) chat_completions, messages, open_responses and embeddings shims, the `llm-rosetta argo tunnel` SSH tunnel command, and the `migrate`/`config` commands that move an old argo-proxy deployment onto the gateway."
+  zh: "Argo(阿贡)的 chat_completions、messages、open_responses、embeddings shim,`llm-rosetta argo tunnel` SSH 隧道命令,以及把旧 argo-proxy 部署迁移到网关的 `migrate`/`config` 命令。"

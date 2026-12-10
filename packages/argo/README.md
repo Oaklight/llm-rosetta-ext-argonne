@@ -24,12 +24,36 @@ shared `/argoapi/v1/models` catalogue down to the embedding models it serves.
 ## Install
 
 ```bash
-pip install "git+https://github.com/Oaklight/llm-rosetta-ext-argonne@argo/v0.4.0#subdirectory=packages/argo"
+pip install "git+https://github.com/Oaklight/llm-rosetta-ext-argonne@argo/v0.5.0#subdirectory=packages/argo"
 # or, from a built wheel:
 llm-rosetta ext install <wheel>
 ```
 
 llm-rosetta discovers the extension through the `llm_rosetta.extensions` entry point and registers the `argo--*` shims; no import is needed in application code.
+
+## Migrating from argo-proxy
+
+`argo-proxy` 3.x read a flat `config.yaml`. This extension ships the commands
+that move that deployment onto the gateway:
+
+```bash
+llm-rosetta argo migrate [config.yaml] [--output PATH] [--force] [--proxy URL] [--print]
+llm-rosetta argo config  [--path|--show|--edit] [PATH]
+```
+
+`migrate` reads `config.yaml` (or the old search paths), writes
+`~/.config/llm-rosetta/argo.jsonc` (mode 0600) with one provider per Argo lane,
+the `extensions.install` declaration for this package, and the server settings;
+then it prints the `llm-rosetta gateway serve` command. `--proxy` writes the
+tunnel's `socks5://...` URL onto every provider, and `--print` renders the
+document without writing it. The model list is not in the legacy file: after
+the first start, use the admin panel's **Fetch models**.
+
+`config` prints the file, `--path` prints where it lives, and `--edit` opens it
+in `$EDITOR`.
+
+The old `argo-proxy` command stops being a server in 4.0: it prints these
+steps and only runs the gateway when given `--run`.
 
 ## Usage
 
