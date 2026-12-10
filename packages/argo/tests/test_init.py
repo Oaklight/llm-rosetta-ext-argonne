@@ -23,8 +23,7 @@ def test_no_input_uses_the_documented_defaults(tmp_path: Path) -> None:
     legacy = init.collect(args, ask=lambda prompt, default: "")
 
     assert legacy["user"] == "me"
-    assert legacy["host"] == "0.0.0.0"
-    assert legacy["port"] == 44497
+    assert "host" not in legacy and "port" not in legacy
     assert legacy["argo_base_url"] == "https://apps.inside.anl.gov/argoapi"
 
 
@@ -36,7 +35,7 @@ def test_no_input_without_a_user_is_refused() -> None:
 
 def test_answers_fill_the_missing_flags() -> None:
     args = init.build_parser().parse_args([])
-    answers = iter(["me", "127.0.0.1", "45001", "", "argo:gpt-4o", "socks5://h:1"])
+    answers = iter(["me", "", "argo:gpt-4o", "socks5://h:1"])
 
     def ask(prompt: str, default: str | None) -> str:
         value = next(answers, "")
@@ -45,8 +44,7 @@ def test_answers_fill_the_missing_flags() -> None:
     legacy = init.collect(args, ask=ask)
 
     assert legacy["user"] == "me"
-    assert legacy["host"] == "127.0.0.1"
-    assert legacy["port"] == 45001
+    assert "host" not in legacy and "port" not in legacy
     assert legacy["argo_base_url"] == "https://apps.inside.anl.gov/argoapi"
     assert legacy["default_chat_model"] == "argo:gpt-4o"
     assert legacy["proxy"] == "socks5://h:1"
@@ -73,6 +71,7 @@ def test_main_writes_the_document_and_applies_the_proxy(
 
     assert code == 0
     document = _parse(destination.read_text(encoding="utf-8"))
+    assert "server" not in document, "the gateway owns the listen address"
     assert document["providers"]["argo-chat"]["api_key"] == "me"
     assert document["providers"]["argo-chat"]["proxy"] == "socks5://127.0.0.1:10801"
     assert document["models"]["argo:gpt-4o"]["providers"][0]["name"] == "argo-chat"

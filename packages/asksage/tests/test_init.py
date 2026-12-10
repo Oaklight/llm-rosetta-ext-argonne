@@ -29,15 +29,14 @@ def test_no_input_uses_the_documented_defaults() -> None:
     legacy = init.collect(args, ask=lambda prompt, default: "")
 
     assert legacy["api_keys"] == [{"key": "k-1", "weight": 1}]
-    assert legacy["host"] == "0.0.0.0"
-    assert legacy["port"] == 50733
+    assert "host" not in legacy and "port" not in legacy
     assert legacy["asksage_server_base_url"] == "https://api.asksage.anl.gov/server"
     assert legacy["timeout_seconds"] == 30.0
 
 
 def test_answers_fill_the_missing_flags() -> None:
     args = init.build_parser().parse_args([])
-    answers = iter(["k-1", "127.0.0.1", "51000", "", "12.5", "/tmp/ca.pem"])
+    answers = iter(["k-1", "", "12.5", "/tmp/ca.pem"])
 
     def ask(prompt: str, default: str | None) -> str:
         value = next(answers, "")
@@ -46,8 +45,7 @@ def test_answers_fill_the_missing_flags() -> None:
     legacy = init.collect(args, ask=ask)
 
     assert legacy["api_keys"][0]["key"] == "k-1"
-    assert legacy["host"] == "127.0.0.1"
-    assert legacy["port"] == 51000
+    assert "host" not in legacy and "port" not in legacy
     assert legacy["timeout_seconds"] == 12.5
     assert legacy["cert_path"] == "/tmp/ca.pem"
 
@@ -71,6 +69,8 @@ def test_main_writes_the_document(
 
     assert code == 0
     document = _parse(destination.read_text(encoding="utf-8"))
+    assert "host" not in document["server"] and "port" not in document["server"]
+    assert document["server"]["upstream_timeout"] == 30.0
     assert len(document["providers"]) == 1
     name, provider = next(iter(document["providers"].items()))
     assert provider["api_key"] == "k-1"

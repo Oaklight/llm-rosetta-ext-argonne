@@ -1,8 +1,11 @@
 """``llm-rosetta asksage init``: create a gateway config interactively.
 
 The AskSage equivalent of ``argo init``.  It asks for one or more account keys,
-the listen address and the server base URL, probes the model list once (free),
-and writes the document with the same builder the migration uses.
+the server base URL and the upstream timeout, probes the model list once
+(free), and writes the document with the same builder the migration uses.
+
+The listening address and port are not part of it: they belong to the gateway
+that serves the document.
 
 No token exchange is started here; the generated document tells the operator
 that ``ASKSAGE_TOKEN_EMAIL`` is needed by the shims.
@@ -44,7 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="llm-rosetta asksage init",
         description=(
             "Create a gateway config for the AskSage lanes, asking for the "
-            "account key and the server settings."
+            "account key, the server base URL and the upstream timeout. The "
+            "gateway owns the listen address."
         ),
     )
     parser.add_argument(
@@ -53,8 +57,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="account key; repeat for several keys (weights are all 1)",
     )
-    parser.add_argument("--host", help="bind address (default: 0.0.0.0)")
-    parser.add_argument("--port", type=int, help="bind port (default: 50733)")
     parser.add_argument("--base-url", help="AskSage server base URL")
     parser.add_argument("--timeout", type=float, help="upstream timeout in seconds")
     parser.add_argument(
@@ -111,15 +113,6 @@ def collect(args: argparse.Namespace, ask: Ask) -> dict[str, Any]:
     if not keys:
         raise InitError("at least one account key is required")
 
-    host = (
-        args.host
-        or answer("Listen address", migrate.DEFAULT_HOST)
-        or migrate.DEFAULT_HOST
-    )
-    try:
-        port = args.port or int(answer("Listen port", str(migrate.DEFAULT_PORT)))
-    except ValueError as exc:
-        raise InitError("the listen port must be a number") from exc
     base_url = (
         args.base_url
         or answer("AskSage server base URL", migrate.DEFAULT_SERVER_BASE_URL)
@@ -137,8 +130,6 @@ def collect(args: argparse.Namespace, ask: Ask) -> dict[str, Any]:
 
     return {
         "api_keys": [{"key": key.strip(), "weight": 1} for key in keys],
-        "host": host,
-        "port": port,
         "asksage_server_base_url": base_url,
         "timeout_seconds": timeout,
         "cert_path": cert,
@@ -172,6 +163,14 @@ def main(argv: Sequence[str] | None = None, *, ask: Ask | None = None) -> int:
     except (InitError, migrate.MigrationError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+
+    # The gateway decides where it listens; only the upstream timeout is ours.
+    # ``migrate`` keeps the legacy host/port instead, because it reproduces an
+    # existing deployment.
+    server = document.get("server")
+    if isinstance(server, dict):
+        server.pop("host", None)
+        server.pop("port", None)
 
     destination = (
         Path(args.output).expanduser() if args.output else migrate.default_config_path()
