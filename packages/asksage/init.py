@@ -1,0 +1,204 @@
+"""``llm-rosetta asksage init``: create a gateway config interactively.
+
+The AskSage equivalent of ``argo init``.  It asks for one or more account keys,
+the listen address and the server base URL, probes the model list once (free),
+and writes the document with the same builder the migration uses.
+
+No token exchange is started here; the generated document tells the operator
+that ``ASKSAGE_TOKEN_EMAIL`` is needed by the shims.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+from . import migrate
+
+#: Ask ``prompt`` and return the answer, or *default* when it is blank.
+Ask = Callable[[str, "str | None"], str]
+
+
+class InitError(RuntimeError):
+    """The answers cannot produce a config."""
+
+
+def _prompt(prompt: str, default: str | None) -> str:
+    suffix = f" [{default}]" if default else ""
+    while True:
+        value = input(f"{prompt}{suffix}: ").strip()
+        if value:
+            return value
+        if default is not None:
+            return default
+        print("A value is required.")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Return the ``llm-rosetta asksage init`` parser."""
+    parser = argparse.ArgumentParser(
+        prog="llm-rosetta asksage init",
+        description=(
+            "Create a gateway config for the AskSage lanes, asking for the "
+            "account key and the server settings."
+        ),
+    )
+    parser.add_argument(
+        "--api-key",
+        action="append",
+        default=None,
+        help="account key; repeat for several keys (weights are all 1)",
+    )
+    parser.add_argument("--host", help="bind address (default: 0.0.0.0)")
+    parser.add_argument("--port", type=int, help="bind port (default: 50733)")
+    parser.add_argument("--base-url", help="AskSage server base URL")
+    parser.add_argument("--timeout", type=float, help="upstream timeout in seconds")
+    parser.add_argument(
+        "--model",
+        action="append",
+        default=None,
+        help="model id; repeat for several (default: one free /models probe)",
+    )
+    parser.add_argument(
+        "--cert-path", help="CA bundle for the upstream (SSL_CERT_FILE)"
+    )
+    parser.add_argument(
+        "--output",
+        "-o",
+        help=f"where to write (default: {migrate.default_config_path()})",
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="overwrite an existing output file"
+    )
+    parser.add_argument(
+        "--no-probe",
+        action="store_true",
+        help="do not call /models; use --model or an empty model list",
+    )
+    parser.add_argument(
+        "--no-input",
+        action="store_true",
+        help="never prompt; use flags and defaults (--api-key is then required)",
+    )
+    return parser
+
+
+def collect(args: argparse.Namespace, ask: Ask) -> dict[str, Any]:
+    """Return the legacy-shaped mapping the shared builder consumes.
+
+    Raises:
+        InitError: No account key was supplied and prompting is disabled.
+    """
+    if args.no_input:
+        if not args.api_key:
+            raise InitError("--no-input needs --api-key")
+
+        def answer(_prompt: str, default: str | None) -> str:
+            return default or ""
+
+    else:
+        answer = ask
+
+    keys = list(args.api_key or [])
+    if not keys and not args.no_input:
+        first = answer("AskSage account key", None).strip()
+        if first:
+            keys = [first]
+    if not keys:
+        raise InitError("at least one account key is required")
+
+    host = (
+        args.host
+        or answer("Listen address", migrate.DEFAULT_HOST)
+        or migrate.DEFAULT_HOST
+    )
+    try:
+        port = args.port or int(answer("Listen port", str(migrate.DEFAULT_PORT)))
+    except ValueError as exc:
+        raise InitError("the listen port must be a number") from exc
+    base_url = (
+        args.base_url
+        or answer("AskSage server base URL", migrate.DEFAULT_SERVER_BASE_URL)
+        or migrate.DEFAULT_SERVER_BASE_URL
+    )
+    try:
+        timeout = args.timeout or float(
+            answer("Upstream timeout (seconds)", str(migrate.DEFAULT_TIMEOUT_SECONDS))
+        )
+    except ValueError as exc:
+        raise InitError("the timeout must be a number") from exc
+    cert = args.cert_path
+    if cert is None and not args.no_input:
+        cert = answer("CA bundle path (blank for the system trust store)", "") or ""
+
+    return {
+        "api_keys": [{"key": key.strip(), "weight": 1} for key in keys],
+        "host": host,
+        "port": port,
+        "asksage_server_base_url": base_url,
+        "timeout_seconds": timeout,
+        "cert_path": cert,
+    }
+
+
+def _model_ids(args: argparse.Namespace, legacy: dict[str, Any]) -> list[str]:
+    """Return the declared models, else one free probe's answer."""
+    if args.model:
+        return [str(model) for model in args.model]
+    if args.no_probe:
+        return []
+    keys = migrate.normalize_keys(legacy)
+    return migrate.probe_models(migrate.server_base_url(legacy), keys[0].key)
+
+
+def main(argv: Sequence[str] | None = None, *, ask: Ask | None = None) -> int:
+    """Ask, probe, build, write, and print the command that serves it."""
+    args = build_parser().parse_args(None if argv is None else list(argv))
+    if not args.no_input and not sys.stdin.isatty():  # pragma: no cover - tty
+        print(
+            "stdin is not a terminal; pass --api-key and --no-input for a "
+            "scripted run.",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        legacy = collect(args, ask or _prompt)
+        model_ids = _model_ids(args, legacy)
+        document = migrate.build_document(legacy, model_ids)
+    except (InitError, migrate.MigrationError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    destination = (
+        Path(args.output).expanduser() if args.output else migrate.default_config_path()
+    )
+    text = migrate.render(
+        document, source="user answers", generator="llm-rosetta asksage init"
+    )
+    if not migrate.write(destination, text, force=args.force):
+        print(f"{destination} exists; pass --force to replace it", file=sys.stderr)
+        return 2
+
+    print(f"wrote {destination}")
+    print("start it with:")
+    print(f"  {migrate.start_command(destination, cert_path=legacy.get('cert_path'))}")
+    if not model_ids:
+        print(
+            "no model list was declared or fetched; open the admin panel, use "
+            "Fetch models, then add the ids.",
+            file=sys.stderr,
+        )
+    if not (os.environ.get("ASKSAGE_TOKEN_EMAIL") or os.environ.get("ASKSAGE_EMAIL")):
+        print(
+            "set ASKSAGE_TOKEN_EMAIL=you@anl.gov before starting: the shims mint "
+            "their token from it.",
+            file=sys.stderr,
+        )
+    return 0
+
+
+__all__ = ["Ask", "InitError", "build_parser", "collect", "main"]
