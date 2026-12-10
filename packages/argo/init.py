@@ -46,8 +46,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="llm-rosetta argo init",
         description=(
             "Create a gateway config for the Argo lanes, asking for the account "
-            "and the API settings. Writes once; never edits an existing file "
-            "unless --force is given. The gateway owns the listen address."
+            "and the API settings. Merges into the ROOT config.jsonc; --force "
+            "replaces it. The gateway owns the listen address."
         ),
     )
     parser.add_argument("--user", help="ANL account name (the Argo API key)")
@@ -65,7 +65,9 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"where to write (default: {migrate.default_config_path()})",
     )
     parser.add_argument(
-        "--force", action="store_true", help="overwrite an existing output file"
+        "--force",
+        action="store_true",
+        help="replace an existing config instead of merging into it",
     )
     parser.add_argument(
         "--no-input",
@@ -152,14 +154,15 @@ def main(
     destination = (
         Path(args.output).expanduser() if args.output else migrate.default_config_path()
     )
-    text = migrate.render(
-        document, source="user answers", generator="llm-rosetta argo init"
+    merged = migrate.write_document(
+        destination,
+        document,
+        source="user answers",
+        generator="llm-rosetta argo init",
+        force=args.force,
     )
-    if not migrate.write(destination, text, force=args.force):
-        print(f"{destination} exists; pass --force to replace it", file=sys.stderr)
-        return 2
 
-    print(f"wrote {destination}")
+    print(f"wrote {destination}" + (" (merged)" if merged else ""))
     print("start it with:")
     print(f"  {migrate.start_command(destination)}")
     if not proxy:

@@ -163,16 +163,19 @@ llm-rosetta asksage config  [--path|--show|--edit] [PATH]
 
 `migrate` maps `api_keys` (or the deprecated `api_key`) to one provider per key,
 keeps the legacy weights on the model entries, maps the server URL, host, port
-and timeout, and writes `~/.config/llm-rosetta/asksage.jsonc` (mode 0600) with
-the `extensions.install` declaration for this package. It then prints the
-`llm-rosetta gateway serve` command, including `SSL_CERT_FILE` when the legacy
-file carried a `cert_path`. The model list comes from the old
+and timeout, and merges them with the `extensions.install` declaration for this
+package into the gateway's single `<ROOT>/config.jsonc` (mode 0600). Other
+vendors, models and the gateway's own `server` section are kept; there is no
+separate AskSage file. Merging rewrites the file, so comments in an existing
+config are not preserved. `--force` replaces the config instead of merging. It
+then prints the `llm-rosetta-gateway` command, including `SSL_CERT_FILE` when
+the legacy file carried a `cert_path`. The model list comes from the old
 `available_models.json` cache; without it the command makes one free
 `GET /models` call unless `--no-probe` is given. The shims' token exchange still
 needs `ASKSAGE_TOKEN_EMAIL`.
 
-`config` prints the file, `--path` prints where it lives, and `--edit` opens it
-in `$EDITOR`.
+`config` prints the AskSage subset of that config, `--path` prints where it
+lives, and `--edit` opens the shared config in `$EDITOR`.
 
 The old `asksage-proxy` command stops being a server in 1.0: it prints these
 steps and only runs the gateway when given `--run`.

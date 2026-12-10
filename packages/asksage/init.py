@@ -74,7 +74,9 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"where to write (default: {migrate.default_config_path()})",
     )
     parser.add_argument(
-        "--force", action="store_true", help="overwrite an existing output file"
+        "--force",
+        action="store_true",
+        help="replace an existing config instead of merging into it",
     )
     parser.add_argument(
         "--no-probe",
@@ -178,14 +180,15 @@ def main(argv: Sequence[str] | None = None, *, ask: Ask | None = None) -> int:
     destination = (
         Path(args.output).expanduser() if args.output else migrate.default_config_path()
     )
-    text = migrate.render(
-        document, source="user answers", generator="llm-rosetta asksage init"
+    merged = migrate.write_document(
+        destination,
+        document,
+        source="user answers",
+        generator="llm-rosetta asksage init",
+        force=args.force,
     )
-    if not migrate.write(destination, text, force=args.force):
-        print(f"{destination} exists; pass --force to replace it", file=sys.stderr)
-        return 2
 
-    print(f"wrote {destination}")
+    print(f"wrote {destination}" + (" (merged)" if merged else ""))
     print("start it with:")
     print(f"  {migrate.start_command(destination, cert_path=legacy.get('cert_path'))}")
     if not model_ids:

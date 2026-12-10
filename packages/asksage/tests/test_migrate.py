@@ -78,17 +78,45 @@ def test_a_single_key_uses_the_plain_provider_name(tmp_path: Path) -> None:
     assert list(_document(out)["providers"]) == ["asksage"]
 
 
-def test_migrate_refuses_to_replace_a_file_without_force(tmp_path: Path) -> None:
+def test_migrate_reports_an_unreadable_config_without_force(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     legacy = _legacy(tmp_path, ["api_key: k-1"])
-    out = tmp_path / "asksage.jsonc"
+    out = tmp_path / "config.jsonc"
     out.write_text("operator's file", encoding="utf-8")
 
     assert migrate.main([str(legacy), "--output", str(out), "--no-probe"]) == 2
     assert out.read_text(encoding="utf-8") == "operator's file"
+    assert "cannot read" in capsys.readouterr().err
 
     assert (
         migrate.main([str(legacy), "--output", str(out), "--force", "--no-probe"]) == 0
     )
+
+
+def test_migrate_merges_into_an_existing_config(tmp_path: Path) -> None:
+    legacy = _legacy(tmp_path, ["api_key: k-1"])
+    out = tmp_path / "config.jsonc"
+    out.write_text(
+        '{\n'
+        '  "config_version": 6,\n'
+        '  "providers": {"other": {"type": "chat_completions", "api_key": "sk-x"}},\n'
+        '  "models": {"m": "other"},\n'
+        '  "extensions": {"sources": ["argonne"], "install": ["argonne:argo"]},\n'
+        '  "server": {"host": "127.0.0.1", "port": 18765}\n'
+        '}\n',
+        encoding="utf-8",
+    )
+
+    assert migrate.main([str(legacy), "--output", str(out), "--no-probe"]) == 0
+
+    document = _document(out)
+    assert document["config_version"] == 6
+    assert document["providers"]["other"]["api_key"] == "sk-x"
+    assert "asksage" in document["providers"]
+    assert document["models"]["m"] == "other"
+    assert document["server"] == {"host": "127.0.0.1", "port": 18765}
+    assert document["extensions"]["install"] == ["argonne:argo", "argonne:asksage"]
 
 
 def test_migrate_without_a_key_is_a_clear_error(
@@ -145,4 +173,4 @@ def test_the_default_config_lives_at_the_root(tmp_path, monkeypatch):
     from llm_rosetta_ext.asksage.migrate import default_config_path
 
     monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
-    assert default_config_path() == tmp_path / "asksage.jsonc"
+    assert default_config_path() == tmp_path / "config.jsonc"

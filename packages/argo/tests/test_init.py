@@ -78,17 +78,41 @@ def test_main_writes_the_document_and_applies_the_proxy(
     assert "gateway serve" in capsys.readouterr().out
 
 
-def test_main_refuses_to_overwrite_without_force(
+def test_main_merges_into_an_existing_config(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    destination = tmp_path / "argo.jsonc"
-    destination.write_text("{}", encoding="utf-8")
+    destination = tmp_path / "config.jsonc"
+    destination.write_text(
+        '{"providers": {"other": {"type": "chat_completions", "api_key": "sk-x"}},'
+        ' "models": {"m": "other"}}',
+        encoding="utf-8",
+    )
 
     code = init.main(["--no-input", "--user", "me", "--output", str(destination)])
 
-    assert code == 2
-    assert destination.read_text(encoding="utf-8") == "{}"
-    assert "--force" in capsys.readouterr().err
+    assert code == 0
+    document = _parse(destination.read_text(encoding="utf-8"))
+    assert document["providers"]["other"]["api_key"] == "sk-x"
+    assert "argo-chat" in document["providers"]
+    assert document["models"]["m"] == "other"
+    assert "(merged)" in capsys.readouterr().out
+
+
+def test_force_replaces_the_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    destination = tmp_path / "config.jsonc"
+    destination.write_text('{"providers": {"other": {"type": "chat_completions"}}}', encoding="utf-8")
+
+    code = init.main(
+        ["--no-input", "--user", "me", "--output", str(destination), "--force"]
+    )
+
+    assert code == 0
+    document = _parse(destination.read_text(encoding="utf-8"))
+    assert "other" not in document["providers"]
+    assert "argo-chat" in document["providers"]
+    assert "(merged)" not in capsys.readouterr().out
 
 
 class _Tty:

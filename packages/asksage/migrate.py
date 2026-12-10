@@ -108,12 +108,12 @@ def _root() -> Path:
 
 
 def default_config_path() -> Path:
-    """Return the path ``migrate`` writes and ``config`` reads.
+    """Return the gateway config ``migrate`` writes and ``config`` reads.
 
-    The file sits at the ROOT, beside ``config.jsonc`` and the directories
-    the gateway serves (``LLM_ROSETTA_HOME`` moves all of them together).
+    The gateway has one config at the ROOT; there is no per-vendor file.
+    ``LLM_ROSETTA_HOME`` moves it with the rest of the ROOT.
     """
-    return _root() / "asksage.jsonc"
+    return _root() / "config.jsonc"
 
 
 def find_legacy(explicit: str | Path | None = None) -> Path | None:
@@ -349,11 +349,139 @@ def write(path: Path, text: str, *, force: bool = False) -> bool:
     return True
 
 
+def strip_jsonc(text: str) -> str:
+    """Drop comments and trailing commas so *text* parses as JSON."""
+    out: list[str] = []
+    index = 0
+    length = len(text)
+    in_string = False
+    escaped = False
+    while index < length:
+        char = text[index]
+        if in_string:
+            out.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            index += 1
+            continue
+        if char == '"':
+            in_string = True
+            out.append(char)
+            index += 1
+            continue
+        if char == "/" and index + 1 < length and text[index + 1] == "/":
+            while index < length and text[index] not in "\r\n":
+                index += 1
+            continue
+        if char == "/" and index + 1 < length and text[index + 1] == "*":
+            index += 2
+            while index + 1 < length and not (
+                text[index] == "*" and text[index + 1] == "/"
+            ):
+                index += 1
+            index += 2
+            continue
+        out.append(char)
+        index += 1
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+
+def load_document(path: Path) -> dict[str, Any]:
+    """Read a gateway JSONC config.
+
+    Raises:
+        MigrationError: The file is not JSONC or is not an object.
+    """
+    try:
+        document = json.loads(strip_jsonc(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError) as exc:
+        raise MigrationError(f"cannot read {path} as JSONC: {exc}") from exc
+    if not isinstance(document, dict):
+        raise MigrationError(f"{path} is not a JSON object")
+    return document
+
+
+def merge_document(
+    existing: Mapping[str, Any], incoming: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Fold this extension's entries into an existing gateway config.
+
+    The AskSage providers and models are replaced; every other provider,
+    model and top-level key is preserved, and the gateway's own ``server``
+    section is never overwritten.
+    """
+    document = dict(existing)
+    for section in ("providers", "models"):
+        current = document.get(section)
+        if current is None:
+            current = {}
+        if not isinstance(current, dict):
+            raise MigrationError(f"the existing config has a non-object {section!r}")
+        merged = dict(current)
+        merged.update(incoming.get(section) or {})
+        document[section] = merged
+
+    wanted = incoming.get("extensions")
+    if isinstance(wanted, dict):
+        current = document.get("extensions")
+        if not isinstance(current, dict):
+            current = {}
+        merged = dict(current)
+        for key, value in wanted.items():
+            if isinstance(merged.get(key), list) and isinstance(value, list):
+                merged[key] = merged[key] + [
+                    item for item in value if item not in merged[key]
+                ]
+            elif key not in merged:
+                merged[key] = value
+        document["extensions"] = merged
+
+    # Keep the version the file already declares; an unversioned file is the
+    # gateway's current schema, so never stamp an older one onto it.
+    if "server" not in document and "server" in incoming:
+        document["server"] = incoming["server"]
+    return document
+
+
+def write_document(
+    path: Path,
+    incoming: Mapping[str, Any],
+    *,
+    source: str,
+    generator: str = "llm-rosetta asksage migrate",
+    force: bool = False,
+) -> bool:
+    """Write *incoming*, merging into an existing config unless *force*.
+
+    Returns:
+        ``True`` when an existing file was merged into, ``False`` when the
+        file was created or replaced.
+
+    Raises:
+        MigrationError: The existing file cannot be read or the result cannot
+            be written.
+    """
+    merged = path.exists() and not force
+    document = merge_document(load_document(path), incoming) if merged else dict(incoming)
+    write(path, render(document, source=source, generator=generator), force=True)
+    return merged
+
+
 def start_command(path: Path, *, cert_path: Any = None) -> str:
-    """The command that serves the generated document."""
+    """The command that serves the config."""
     prefix = ""
     if isinstance(cert_path, str) and cert_path.strip():
         prefix = f'SSL_CERT_FILE="{Path(cert_path).expanduser()}" '
+    try:
+        default = path.resolve() == default_config_path()
+    except OSError:
+        default = False
+    if default:
+        return f"{prefix}llm-rosetta-gateway"
     return f'{prefix}llm-rosetta gateway serve --config "{path}"'
 
 
@@ -377,10 +505,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output",
         "-o",
-        help="where to write (default: ~/.config/llm-rosetta/asksage.jsonc)",
+        help="where to write (default: <ROOT>/config.jsonc)",
     )
     parser.add_argument(
-        "--force", action="store_true", help="overwrite an existing output file"
+        "--force",
+        action="store_true",
+        help="replace an existing config instead of merging into it",
     )
     parser.add_argument(
         "--print", action="store_true", help="print the document instead of writing it"
@@ -416,21 +546,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         document = build_document(
             legacy, _seed_models(legacy, legacy_path, args.no_probe)
         )
-        text = render(document, source=str(legacy_path))
         destination = (
             Path(args.output).expanduser() if args.output else default_config_path()
         )
         if args.print:
-            print(text, end="")
+            print(render(document, source=str(legacy_path)), end="")
             return 0
-        written = write(destination, text, force=args.force)
+        merged = write_document(
+            destination, document, source=str(legacy_path), force=args.force
+        )
     except MigrationError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    if not written:
-        print(f"{destination} exists; pass --force to replace it", file=sys.stderr)
-        return 2
-    print(f"wrote {destination}")
+    print(f"wrote {destination}" + (" (merged)" if merged else ""))
     print("start it with:")
     print(f"  {start_command(destination, cert_path=legacy.get('cert_path'))}")
     return 0
@@ -445,8 +573,10 @@ __all__ = [
     "build_parser",
     "default_config_path",
     "find_legacy",
+    "load_document",
     "load_legacy",
     "main",
+    "merge_document",
     "models_from_cache",
     "normalize_keys",
     "probe_models",
@@ -454,5 +584,7 @@ __all__ = [
     "render",
     "server_base_url",
     "start_command",
+    "strip_jsonc",
     "write",
+    "write_document",
 ]

@@ -62,17 +62,15 @@ def test_show_prints_only_the_argo_part(
     assert "0.0.0.0" not in out and "44497" not in out, "the gateway owns the bind"
 
 
-def test_edit_refuses_a_shared_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_edit_opens_the_shared_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = _write(tmp_path, SHARED)
     calls: list[list[str]] = []
     monkeypatch.setattr(config.subprocess, "call", lambda argv: calls.append(argv) or 0)
 
-    assert config.main([str(path), "--edit"]) == 2
-
-    assert calls == [], "no editor is opened for a shared file"
-    assert "refusing to edit" in capsys.readouterr().out
+    assert config.main([str(path), "--edit"]) == 0
+    assert calls and calls[0][-1] == str(path)
 
 
 def test_edit_opens_a_dedicated_file(

@@ -5,8 +5,7 @@ providers whose shim belongs to this extension and to the models that use only
 those providers:
 
 * ``--show`` prints that subset, never the whole file;
-* ``--edit`` refuses a file that also configures other providers, because it
-  opens the document as a whole and could change them.
+* ``--edit`` opens the ROOT ``config.jsonc`` in ``$EDITOR``.
 """
 
 from __future__ import annotations
@@ -14,7 +13,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -39,7 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "config",
         nargs="?",
-        help="config path (default: ~/.config/llm-rosetta/argo.jsonc)",
+        help="config path (default: <ROOT>/config.jsonc)",
     )
     parser.add_argument("--path", action="store_true", help="print the path and exit")
     parser.add_argument(
@@ -61,57 +59,8 @@ def _path(args: argparse.Namespace) -> Path:
     )
 
 
-def _strip_jsonc(text: str) -> str:
-    """Drop ``//`` and ``/* */`` comments and trailing commas from *text*."""
-    out: list[str] = []
-    index = 0
-    length = len(text)
-    in_string = False
-    escaped = False
-    while index < length:
-        char = text[index]
-        if in_string:
-            out.append(char)
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-            index += 1
-            continue
-        if char == '"':
-            in_string = True
-            out.append(char)
-            index += 1
-            continue
-        if char == "/" and index + 1 < length and text[index + 1] == "/":
-            while index < length and text[index] not in "\r\n":
-                index += 1
-            continue
-        if char == "/" and index + 1 < length and text[index + 1] == "*":
-            index += 2
-            while index + 1 < length and not (
-                text[index] == "*" and text[index + 1] == "/"
-            ):
-                index += 1
-            index += 2
-            continue
-        out.append(char)
-        index += 1
-    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
-
-
-def load_document(path: Path) -> dict[str, Any]:
-    """Read a gateway config as a mapping.
-
-    Raises:
-        ValueError: The file is not JSONC or is not an object.
-    """
-    document = json.loads(_strip_jsonc(path.read_text(encoding="utf-8")))
-    if not isinstance(document, dict):
-        raise ValueError("the document is not an object")
-    return document
+# The JSONC reader is shared with ``migrate``: there is one config file.
+load_document = _migrate.load_document
 
 
 def _owned(entry: Any) -> bool:
@@ -197,9 +146,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not path.is_file():
         print(
             f"no config at {path}; create one with:\n"
-            f"  llm-rosetta argo init --output {path}\n"
-            f"or migrate an old deployment with:\n"
-            f"  llm-rosetta argo migrate [legacy-config.yaml] --output {path}",
+            "  llm-rosetta argo init\n"
+            "or migrate an old deployment with:\n"
+            "  llm-rosetta argo migrate [legacy-config.yaml]",
         )
         return 2
 
@@ -212,18 +161,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     view, foreign, mixed = subset(document)
 
     if args.edit:
-        if foreign or mixed:
-            shown = ", ".join(foreign[:8]) + (" …" if len(foreign) > 8 else "")
-            print(
-                f"refusing to edit {path}: it also configures providers this "
-                f"extension does not own ({shown}).\n"
-                "`llm-rosetta argo config --edit` opens the whole document, so it "
-                "could change them.\n"
-                "Use `llm-rosetta gateway configure --config "
-                f"{path}` to edit the whole file, or keep Argo in its own file:\n"
-                f"  llm-rosetta argo init --output {_migrate.default_config_path()}",
-            )
-            return 2
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
         return subprocess.call([editor, str(path)])
 

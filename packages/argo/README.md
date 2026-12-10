@@ -41,16 +41,18 @@ llm-rosetta argo migrate [config.yaml] [--output PATH] [--force] [--proxy URL] [
 llm-rosetta argo config  [--path|--show|--edit] [PATH]
 ```
 
-`migrate` reads `config.yaml` (or the old search paths), writes
-`~/.config/llm-rosetta/argo.jsonc` (mode 0600) with one provider per Argo lane,
-the `extensions.install` declaration for this package, and the server settings;
-then it prints the `llm-rosetta gateway serve` command. `--proxy` writes the
-tunnel's `socks5://...` URL onto every provider, and `--print` renders the
-document without writing it. The model list is not in the legacy file: after
-the first start, use the admin panel's **Fetch models**.
+`migrate` reads `config.yaml` (or the old search paths) and merges one provider
+per Argo lane, the models it can name and the `extensions.install` declaration
+for this package into the gateway's single `<ROOT>/config.jsonc` (mode 0600).
+Other vendors, models and the gateway's own `server` section are kept; there is
+no separate Argo file. Merging rewrites the file, so comments in an existing config are not preserved. `--force` replaces the config instead of merging. Then
+it prints the `llm-rosetta-gateway` command. `--proxy` writes the tunnel's
+`socks5://...` URL onto every provider, and `--print` renders the document
+without writing it. The model list is not in the legacy file: after the first
+start, use the admin panel's **Fetch models**.
 
-`config` prints the file, `--path` prints where it lives, and `--edit` opens it
-in `$EDITOR`.
+`config` prints the Argo subset of that config, `--path` prints where it lives,
+and `--edit` opens the shared config in `$EDITOR`.
 
 The old `argo-proxy` command stops being a server in 4.0: it prints these
 steps and only runs the gateway when given `--run`.
