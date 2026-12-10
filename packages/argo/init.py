@@ -132,6 +132,9 @@ def main(
     try:
         legacy = collect(args, ask or _prompt)
         document = migrate.build_document(legacy)
+    except (EOFError, KeyboardInterrupt):
+        print("\nCancelled; no changes written.", file=sys.stderr)
+        return 130
     except (InitError, migrate.MigrationError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

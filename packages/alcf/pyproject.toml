@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-rosetta-ext-alcf"
-version = "0.5.4"
+version = "0.5.5"
 description = "llm-rosetta extension: ALCF inference shims (Metis, Minerva, Sophia, Tara) and the Globus sign-in exchange"
 readme = "README.md"
 requires-python = ">=3.10"
