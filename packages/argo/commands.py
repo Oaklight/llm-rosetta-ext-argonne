@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from . import config as _config
+from . import migrate as _migrate
 from . import tunnel as _tunnel
 
 
@@ -12,6 +14,16 @@ def tunnel(argv: Sequence[str] | None = None) -> int:
     return _tunnel.main(argv, prog="llm-rosetta argo tunnel")
 
 
+def migrate(argv: Sequence[str] | None = None) -> int:
+    """Translate a legacy argo-proxy config into a gateway config."""
+    return _migrate.main(argv)
+
+
+def config(argv: Sequence[str] | None = None) -> int:
+    """Show, locate or edit the migrated gateway config."""
+    return _config.main(argv)
+
+
 #: Verb to callable; ``llm-rosetta argo tunnel ...`` calls ``tunnel(argv)``.  The
 #: standalone ``scripts/argo-tunnel.py`` runs the same code under its own name.
-COMMANDS = {"tunnel": tunnel}
+COMMANDS = {"tunnel": tunnel, "migrate": migrate, "config": config}
