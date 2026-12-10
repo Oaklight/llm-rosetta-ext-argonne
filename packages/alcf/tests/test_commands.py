@@ -1,0 +1,238 @@
+"""``llm-rosetta alcf``: init, config, login and models."""
+
+from __future__ import annotations
+
+import io
+import json
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+from llm_rosetta_ext.alcf import commands
+
+FOLDER = Path(__file__).resolve().parents[1]
+
+
+def _parse(path: Path) -> dict:
+    body = "\n".join(
+        line for line in path.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("//")
+    )
+    return json.loads(body)
+
+
+def _existing(tmp_path: Path) -> Path:
+    path = tmp_path / "config.jsonc"
+    path.write_text(
+        "{\n"
+        '  "providers": {"openai": {"shim": "chat_completions", "api_key": "sk-x"}},\n'
+        '  "models": {"m": "openai"},\n'
+        '  "server": {"host": "127.0.0.1", "port": 18765},\n'
+        '  "extensions": {"sources": ["argonne"], "install": ["argonne:argo"]}\n'
+        "}\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+class _Exchange:
+    """A stand-in for ``AlcfGlobus`` that never touches the network."""
+
+    def __init__(self, *, signed_in: bool = True) -> None:
+        self.signed_in = signed_in
+        self.contexts = []
+
+    def needs_interactive_setup(self, ctx) -> bool:
+        return not self.signed_in
+
+    async def credential(self, ctx) -> str:
+        self.contexts.append(ctx)
+        return "token"
+
+    def login(self, ctx) -> dict:
+        self.contexts.append(ctx)
+        return {}
+
+    def describe(self, ctx) -> dict:
+        return {"subject": "acct-1", "expires_at": 123}
+
+
+def test_the_manifest_lists_every_verb_commands_exposes() -> None:
+    text = (FOLDER / "plugin.yaml").read_text(encoding="utf-8")
+    commands_text = text.split("commands:")[1]
+    for verb in commands.COMMANDS:
+        assert f"    {verb}:" in commands_text
+    assert set(commands.COMMANDS) == {"init", "config", "login", "models"}
+
+
+def test_init_adds_all_clusters(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+
+    assert commands.init([]) == 0
+
+    document = _parse(tmp_path / "config.jsonc")
+    assert set(document["providers"]) == {
+        "alcf-metis",
+        "alcf-minerva",
+        "alcf-sophia",
+        "alcf-tara",
+    }
+    assert document["extensions"] == {
+        "sources": ["argonne"],
+        "install": ["argonne:alcf"],
+    }
+    assert document["models"] == {}
+    assert "wrote" in capsys.readouterr().out
+
+
+def test_init_puts_one_model_on_every_named_cluster(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+
+    assert commands.init(["--model", "metis:m1", "--model", "tara:m1"]) == 0
+
+    model = _parse(tmp_path / "config.jsonc")["models"]["m1"]
+    assert [lane["name"] for lane in model["providers"]] == ["alcf-metis", "alcf-tara"]
+
+
+def test_init_merges_and_keeps_other_vendors(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    destination = _existing(tmp_path)
+
+    assert commands.init(["--cluster", "metis", "--model", "metis:m2"]) == 0
+
+    document = _parse(destination)
+    assert document["providers"]["openai"]["api_key"] == "sk-x"
+    assert "alcf-metis" in document["providers"]
+    assert document["models"]["m"] == "openai"
+    assert "m2" in document["models"]
+    assert document["server"] == {"host": "127.0.0.1", "port": 18765}
+    assert document["extensions"]["install"] == ["argonne:argo", "argonne:alcf"]
+
+
+def test_init_force_replaces_the_file(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    destination = _existing(tmp_path)
+
+    assert commands.init(["--cluster", "metis", "--force"]) == 0
+
+    document = _parse(destination)
+    assert "openai" not in document["providers"]
+    assert "alcf-metis" in document["providers"]
+
+
+def test_init_refuses_to_take_over_a_foreign_provider_name(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    path = tmp_path / "config.jsonc"
+    path.write_text(
+        '{"providers": {"alcf-metis": {"shim": "chat_completions"}}}', encoding="utf-8"
+    )
+
+    assert commands.init(["--cluster", "metis"]) == 2
+    assert "another vendor" in capsys.readouterr().err
+    assert _parse(path)["providers"]["alcf-metis"]["shim"] == "chat_completions"
+
+
+def test_config_shows_only_the_alcf_part(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    _existing(tmp_path)
+    assert commands.init(["--cluster", "metis", "--model", "metis:m2"]) == 0
+    capsys.readouterr()
+
+    assert commands.config(["--show"]) == 0
+    out = capsys.readouterr().out
+    assert "alcf-metis" in out
+    assert "sk-x" not in out
+    assert "1 other provider(s) are not shown" in out
+
+
+def test_config_edit_opens_the_shared_file(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    path = _existing(tmp_path)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        commands.subprocess, "call", lambda argv: calls.append(argv) or 0
+    )
+
+    assert commands.config(["--edit"]) == 0
+    assert calls and calls[0][-1] == str(path)
+    assert capsys.readouterr().out == ""
+
+
+def test_login_signs_in_the_first_configured_provider(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    _existing(tmp_path)
+    assert commands.init(["--cluster", "tara"]) == 0
+    exchange = _Exchange()
+    monkeypatch.setattr(commands, "AlcfGlobus", lambda: exchange)
+
+    assert commands.login([]) == 0
+
+    assert exchange.contexts[0].provider == "alcf-tara"
+    out = capsys.readouterr().out
+    assert "Signed in as acct-1" in out
+    assert "access_token" not in out and "refresh_token" not in out
+
+
+def test_login_defaults_to_metis_without_a_config(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    exchange = _Exchange()
+    monkeypatch.setattr(commands, "AlcfGlobus", lambda: exchange)
+
+    assert commands.login([]) == 0
+    assert exchange.contexts[0].provider == "alcf-metis"
+
+
+def test_models_filters_by_the_cluster_framework(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    assert commands.init(["--cluster", "metis"]) == 0
+    capsys.readouterr()
+    monkeypatch.setattr(commands, "AlcfGlobus", lambda: _Exchange())
+    monkeypatch.setattr(
+        commands,
+        "_get_json",
+        lambda url, token: [
+            {"id": "api-model", "framework": "api"},
+            {"id": "vllm-model", "framework": "vllm"},
+            {"id": "no-framework"},
+        ],
+    )
+
+    assert commands.models(["--cluster", "metis", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"metis": ["api-model"]}
+
+
+def test_models_refuses_without_a_sign_in(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    monkeypatch.setattr(commands, "AlcfGlobus", lambda: _Exchange(signed_in=False))
+
+    assert commands.models(["--cluster", "metis"]) == 2
+    assert "alcf login" in capsys.readouterr().err
+
+
+def test_an_http_error_carries_the_upstream_explanation(monkeypatch) -> None:
+    def refuse(*_args, **_kwargs):
+        raise urllib.error.HTTPError(
+            "https://example.test/models",
+            401,
+            "Unauthorized",
+            {},
+            io.BytesIO(b'{"error": "high-assurance timeout"}'),
+        )
+
+    monkeypatch.setattr(commands.urllib.request, "urlopen", refuse)
+
+    with pytest.raises(commands.CommandError) as caught:
+        commands._get_json("https://example.test/models", "token")
+
+    assert "401" in str(caught.value)
+    assert "high-assurance timeout" in str(caught.value)
+    assert "token" not in str(caught.value)

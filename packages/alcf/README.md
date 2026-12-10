@@ -60,6 +60,32 @@ still be refused once the interactive authentication is too old; the upstream
 401 names it. Sign in again when that happens — the exchange reports it as a
 mint failure, not as a wrong key.
 
+## Commands
+
+```bash
+llm-rosetta alcf init   [--cluster NAME]... [--model CLUSTER:ID]... [--fetch] [--output PATH] [--force]
+llm-rosetta alcf config [PATH] [--path|--show|--edit]
+llm-rosetta alcf login  [--provider NAME]
+llm-rosetta alcf models [--cluster NAME]... [--json]
+```
+
+`init` merges one provider per selected cluster (all four by default) into the
+gateway's single `<ROOT>/config.jsonc`. Other vendors, models and the gateway's
+`server` section are kept; `--force` replaces the file instead of merging.
+`--model` declares an id on a cluster, and `--fetch` asks each selected cluster
+for its catalogue once a sign-in exists. Merging rewrites the file, so comments
+in an existing config are not preserved.
+
+`config` prints the ALCF subset, `--path` prints where it lives, and `--edit`
+opens the shared config in `$EDITOR`.
+
+`login` runs the Globus sign-in and stores the grant where the gateway reads
+it: the vendor file
+`~/.globus/app/58fdd3bc-e1c3-4ce5-80ea-8d6b87cfb944/inference_app/tokens.json`
+when it exists, otherwise `<ROOT>/data/shim-auth/<provider>/credential.json`.
+One grant serves all four clusters. `models` lists each cluster's catalogue,
+filtered by the framework that cluster serves; it needs a sign-in.
+
 ## Install
 
 ```bash

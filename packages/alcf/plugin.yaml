@@ -1,13 +1,26 @@
 # One manifest per extension folder.  Draft schema: see AGENTS.md.
 id: alcf
 name: ALCF (Argonne Leadership Computing Facility)
-version: 0.5.5
+version: 0.5.6
 maturity: experimental
 requires:
   surface: 1
   ir: 1
 provides:
   shims: ["alcf_metis--chat_completions", "alcf_minerva--chat_completions", "alcf_sophia--chat_completions", "alcf_tara--chat_completions"]
+  commands:
+    init:
+      en: "Add the ALCF cluster lanes to the gateway config."
+      zh: "把 ALCF 集群通道加入网关配置。"
+    config:
+      en: "Show or edit the ALCF part of the gateway config."
+      zh: "查看或编辑网关配置中的 ALCF 部分。"
+    login:
+      en: "Sign in to Globus and store the ALCF grant."
+      zh: "登录 Globus 并保存 ALCF 授权。"
+    models:
+      en: "List the models each ALCF cluster serves."
+      zh: "列出各 ALCF 集群提供的模型。"
 summary:
-  en: "ALCF inference shims for the Metis, Minerva, Sophia and Tara clusters, with the Globus sign-in exchange."
-  zh: "ALCF 推理服务 Metis、Minerva、Sophia、Tara 四个集群的 shim,附 Globus 登录凭据交换。"
+  en: "ALCF inference shims for the Metis, Minerva, Sophia and Tara clusters, with the Globus sign-in exchange and the `alcf` commands that add them to the gateway config."
+  zh: "ALCF 推理服务 Metis、Minerva、Sophia、Tara 四个集群的 shim,附 Globus 登录凭据交换,以及把它们加入网关配置的 `alcf` 命令。"
