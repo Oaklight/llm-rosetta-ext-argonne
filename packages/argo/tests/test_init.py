@@ -1,0 +1,92 @@
+"""``llm-rosetta argo init``: the interactive replacement for `config init`."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from llm_rosetta_ext.argo import init
+
+
+def _parse(text: str) -> dict:
+    """Read the rendered JSONC by dropping the comment header."""
+    body = "\n".join(line for line in text.splitlines() if not line.startswith("//"))
+    return json.loads(body)
+
+
+def test_no_input_uses_the_documented_defaults(tmp_path: Path) -> None:
+    args = init.build_parser().parse_args(
+        ["--no-input", "--user", "me", "--output", str(tmp_path / "a.jsonc")]
+    )
+    legacy = init.collect(args, ask=lambda prompt, default: "")
+
+    assert legacy["user"] == "me"
+    assert legacy["host"] == "0.0.0.0"
+    assert legacy["port"] == 44497
+    assert legacy["argo_base_url"] == "https://apps.inside.anl.gov/argoapi"
+
+
+def test_no_input_without_a_user_is_refused() -> None:
+    args = init.build_parser().parse_args(["--no-input"])
+    with pytest.raises(init.InitError):
+        init.collect(args, ask=lambda prompt, default: "")
+
+
+def test_answers_fill_the_missing_flags() -> None:
+    args = init.build_parser().parse_args([])
+    answers = iter(["me", "127.0.0.1", "45001", "", "argo:gpt-4o", "socks5://h:1"])
+
+    def ask(prompt: str, default: str | None) -> str:
+        value = next(answers, "")
+        return value or (default or "")
+
+    legacy = init.collect(args, ask=ask)
+
+    assert legacy["user"] == "me"
+    assert legacy["host"] == "127.0.0.1"
+    assert legacy["port"] == 45001
+    assert legacy["argo_base_url"] == "https://apps.inside.anl.gov/argoapi"
+    assert legacy["default_chat_model"] == "argo:gpt-4o"
+    assert legacy["proxy"] == "socks5://h:1"
+
+
+def test_main_writes_the_document_and_applies_the_proxy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    destination = tmp_path / "argo.jsonc"
+
+    code = init.main(
+        [
+            "--no-input",
+            "--user",
+            "me",
+            "--model",
+            "argo:gpt-4o",
+            "--proxy",
+            "socks5://127.0.0.1:10801",
+            "--output",
+            str(destination),
+        ]
+    )
+
+    assert code == 0
+    document = _parse(destination.read_text(encoding="utf-8"))
+    assert document["providers"]["argo-chat"]["api_key"] == "me"
+    assert document["providers"]["argo-chat"]["proxy"] == "socks5://127.0.0.1:10801"
+    assert document["models"]["argo:gpt-4o"]["providers"][0]["name"] == "argo-chat"
+    assert "gateway serve" in capsys.readouterr().out
+
+
+def test_main_refuses_to_overwrite_without_force(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    destination = tmp_path / "argo.jsonc"
+    destination.write_text("{}", encoding="utf-8")
+
+    code = init.main(["--no-input", "--user", "me", "--output", str(destination)])
+
+    assert code == 2
+    assert destination.read_text(encoding="utf-8") == "{}"
+    assert "--force" in capsys.readouterr().err

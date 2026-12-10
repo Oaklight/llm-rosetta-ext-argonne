@@ -16,7 +16,7 @@ _FOLDER = Path(__file__).resolve().parents[1]
 def test_the_manifest_lists_the_verb_commands_exposes():
     text = (_FOLDER / "plugin.yaml").read_text(encoding="utf-8")
     assert "commands:\n    tunnel:" in text
-    assert set(commands.COMMANDS) == {"tunnel", "migrate", "config"}
+    assert set(commands.COMMANDS) == {"tunnel", "init", "migrate", "config"}
 
 
 def test_the_old_console_script_and_dispatcher_entry_point_are_gone():
@@ -41,5 +41,6 @@ def test_the_help_summary_is_in_the_manifest_not_the_docstring():
     text = (_FOLDER / "plugin.yaml").read_text(encoding="utf-8")
     commands_text = text.split("commands:")[1]
     assert "Open and manage the SSH tunnel" in commands_text
+    assert "Create a gateway config for the Argo lanes" in commands_text
     assert "Translate a legacy argo-proxy config" in commands_text
     assert "Show, locate or edit the migrated gateway config" in commands_text
