@@ -139,3 +139,10 @@ def test_the_manifest_lists_the_commands_commands_exposes() -> None:
     assert "migrate:" in text.split("commands:")[1]
     assert "init:" in text.split("commands:")[1]
     assert set(commands.COMMANDS) == {"init", "migrate", "config"}
+
+
+def test_the_default_config_lives_at_the_root(tmp_path, monkeypatch):
+    from llm_rosetta_ext.asksage.migrate import default_config_path
+
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    assert default_config_path() == tmp_path / "asksage.jsonc"
