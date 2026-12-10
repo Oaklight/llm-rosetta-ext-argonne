@@ -1,7 +1,7 @@
 # One manifest per extension folder.  Draft schema: see AGENTS.md.
 id: argo
 name: Argo (Argonne)
-version: 0.5.4
+version: 0.5.5
 maturity: experimental
 requires:
   surface: 1

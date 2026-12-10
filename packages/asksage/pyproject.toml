@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-rosetta-ext-asksage"
-version = "0.5.4"
+version = "0.5.5"
 description = "llm-rosetta extension: AskSage shims (chat, responses, messages, Google generate, embeddings) and the key-to-token exchange"
 readme = "README.md"
 requires-python = ">=3.10"

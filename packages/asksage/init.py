@@ -160,6 +160,9 @@ def main(argv: Sequence[str] | None = None, *, ask: Ask | None = None) -> int:
         legacy = collect(args, ask or _prompt)
         model_ids = _model_ids(args, legacy)
         document = migrate.build_document(legacy, model_ids)
+    except (EOFError, KeyboardInterrupt):
+        print("\nCancelled; no changes written.", file=sys.stderr)
+        return 130
     except (InitError, migrate.MigrationError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

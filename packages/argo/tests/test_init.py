@@ -89,3 +89,40 @@ def test_main_refuses_to_overwrite_without_force(
     assert code == 2
     assert destination.read_text(encoding="utf-8") == "{}"
     assert "--force" in capsys.readouterr().err
+
+
+class _Tty:
+    """A stdin that claims to be a terminal, so ``init`` prompts."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+def _interrupt(_prompt: str, _default: str | None) -> str:
+    raise KeyboardInterrupt
+
+
+def _eof(_prompt: str, _default: str | None) -> str:
+    raise EOFError
+
+
+def test_ctrl_c_writes_nothing_and_exits_130(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("sys.stdin", _Tty())
+    destination = tmp_path / "argo.jsonc"
+    code = init.main(["--output", str(destination)], ask=_interrupt)
+
+    assert code == 130
+    assert not destination.exists()
+    assert "Cancelled; no changes written." in capsys.readouterr().err
+
+
+def test_ctrl_d_writes_nothing_and_exits_130(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sys.stdin", _Tty())
+    destination = tmp_path / "argo.jsonc"
+
+    assert init.main(["--output", str(destination)], ask=_eof) == 130
+    assert not destination.exists()
