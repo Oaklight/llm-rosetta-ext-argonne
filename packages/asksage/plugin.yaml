@@ -1,7 +1,7 @@
 # One manifest per extension folder.  Draft schema: see AGENTS.md.
 id: asksage
 name: AskSage
-version: 0.5.1
+version: 0.5.2
 maturity: experimental
 requires:
   surface: 1
@@ -9,6 +9,9 @@ requires:
 provides:
   shims: ["asksage--chat_completions", "asksage--google_generate", "asksage--messages", "asksage--open_responses", "asksage--embeddings"]
   commands:
+    init:
+      en: "Create a gateway config for the AskSage lanes, interactively."
+      zh: "交互式为 AskSage 通道创建网关配置。"
     migrate:
       en: "Translate a legacy asksage-proxy config into a gateway config."
       zh: "将旧的 asksage-proxy 配置迁移为网关配置。"

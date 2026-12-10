@@ -133,4 +133,5 @@ def test_the_manifest_lists_the_commands_commands_exposes() -> None:
     folder = Path(__file__).resolve().parents[1]
     text = (folder / "plugin.yaml").read_text(encoding="utf-8")
     assert "migrate:" in text.split("commands:")[1]
-    assert set(commands.COMMANDS) == {"migrate", "config"}
+    assert "init:" in text.split("commands:")[1]
+    assert set(commands.COMMANDS) == {"init", "migrate", "config"}

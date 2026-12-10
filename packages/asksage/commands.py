@@ -5,7 +5,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from . import config as _config
+from . import init as _init
 from . import migrate as _migrate
+
+
+def init(argv: Sequence[str] | None = None) -> int:
+    """Create a gateway config for the AskSage lanes, interactively."""
+    return _init.main(argv)
 
 
 def migrate(argv: Sequence[str] | None = None) -> int:
@@ -19,4 +25,4 @@ def config(argv: Sequence[str] | None = None) -> int:
 
 
 #: Verb to callable; ``llm-rosetta asksage migrate ...`` calls ``migrate(argv)``.
-COMMANDS = {"migrate": migrate, "config": config}
+COMMANDS = {"init": init, "migrate": migrate, "config": config}

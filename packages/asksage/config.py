@@ -54,6 +54,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not path.is_file():
         print(
             f"no config at {path}; create one with:\n"
+            f"  llm-rosetta asksage init --output {path}\n"
+            f"or migrate an old deployment with:\n"
             f"  llm-rosetta asksage migrate [legacy-config.yaml] --output {path}",
         )
         return 2

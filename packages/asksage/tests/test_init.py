@@ -1,0 +1,92 @@
+"""``llm-rosetta asksage init``: the interactive replacement for a config."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from llm_rosetta_ext.asksage import init
+
+
+def _parse(text: str) -> dict:
+    """Read the rendered JSONC by dropping the comment header."""
+    body = "\n".join(line for line in text.splitlines() if not line.startswith("//"))
+    return json.loads(body)
+
+
+def test_no_input_without_a_key_is_refused() -> None:
+    args = init.build_parser().parse_args(["--no-input"])
+    with pytest.raises(init.InitError):
+        init.collect(args, ask=lambda prompt, default: "")
+
+
+def test_no_input_uses_the_documented_defaults() -> None:
+    args = init.build_parser().parse_args(
+        ["--no-input", "--api-key", "k-1", "--model", "argo:gpt-4o"]
+    )
+    legacy = init.collect(args, ask=lambda prompt, default: "")
+
+    assert legacy["api_keys"] == [{"key": "k-1", "weight": 1}]
+    assert legacy["host"] == "0.0.0.0"
+    assert legacy["port"] == 50733
+    assert legacy["asksage_server_base_url"] == "https://api.asksage.anl.gov/server"
+    assert legacy["timeout_seconds"] == 30.0
+
+
+def test_answers_fill_the_missing_flags() -> None:
+    args = init.build_parser().parse_args([])
+    answers = iter(["k-1", "127.0.0.1", "51000", "", "12.5", "/tmp/ca.pem"])
+
+    def ask(prompt: str, default: str | None) -> str:
+        value = next(answers, "")
+        return value or (default or "")
+
+    legacy = init.collect(args, ask=ask)
+
+    assert legacy["api_keys"][0]["key"] == "k-1"
+    assert legacy["host"] == "127.0.0.1"
+    assert legacy["port"] == 51000
+    assert legacy["timeout_seconds"] == 12.5
+    assert legacy["cert_path"] == "/tmp/ca.pem"
+
+
+def test_main_writes_the_document(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    destination = tmp_path / "asksage.jsonc"
+
+    code = init.main(
+        [
+            "--no-input",
+            "--api-key",
+            "k-1",
+            "--model",
+            "argo:gpt-4o",
+            "--output",
+            str(destination),
+        ]
+    )
+
+    assert code == 0
+    document = _parse(destination.read_text(encoding="utf-8"))
+    assert len(document["providers"]) == 1
+    name, provider = next(iter(document["providers"].items()))
+    assert provider["api_key"] == "k-1"
+    assert provider["base_url"].endswith("/openai/v1")
+    assert document["models"]["argo:gpt-4o"] == name
+    assert "gateway serve" in capsys.readouterr().out
+
+
+def test_main_refuses_to_overwrite_without_force(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    destination = tmp_path / "asksage.jsonc"
+    destination.write_text("{}", encoding="utf-8")
+
+    code = init.main(["--no-input", "--api-key", "k-1", "--output", str(destination)])
+
+    assert code == 2
+    assert destination.read_text(encoding="utf-8") == "{}"
+    assert "--force" in capsys.readouterr().err
