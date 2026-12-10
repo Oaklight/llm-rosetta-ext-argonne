@@ -10,6 +10,7 @@ never added to a master that does not answer.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tempfile
 from dataclasses import replace
@@ -36,11 +37,11 @@ from llm_rosetta_ext.argo.tunnel import (
 @pytest.fixture(autouse=True)
 def _hermetic_ssh(monkeypatch, tmp_path_factory):
     """Keep the suite off the host's ssh config, its listening sockets and its
-    real state directory (``~/.config/llm-rosetta-gateway``)."""
+    real state directory (``~/.local/share/llm-rosetta``)."""
     monkeypatch.setattr("llm_rosetta_ext.argo.tunnel._ssh_g", lambda *a, **k: {})
     monkeypatch.setattr("llm_rosetta_ext.argo.tunnel._SSH_G_CACHE", {})
     monkeypatch.setattr("llm_rosetta_ext.argo.tunnel.listener_owner", lambda *a: None)
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("config")))
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path_factory.mktemp("root")))
 
 
 class FakeRunner:
@@ -279,21 +280,23 @@ def _with_ssh_g(monkeypatch, values: dict[str, str]) -> None:
     )
 
 
-def test_without_a_system_setting_the_socket_lives_under_our_config_dir(monkeypatch):
+def test_without_a_system_setting_the_socket_lives_under_the_root_state(
+    monkeypatch,
+):
     _with_ssh_g(monkeypatch, {})
+    root = Path(os.environ["LLM_ROSETTA_HOME"])
     socket = TunnelConfig(user="u").socket
-    assert socket.parent.parent.name == "llm-rosetta-gateway"
-    assert socket.parent.name == "tunnel"
+    assert socket.parent == root / "state" / "tunnel"
     assert socket.name.startswith("ssh-")
 
 
-def test_xdg_config_home_moves_the_default_location(monkeypatch, tmp_path):
+def test_the_root_variable_moves_the_default_location(monkeypatch):
     _with_ssh_g(monkeypatch, {})
     # A short root on purpose: a deeply nested home would cross the sun_path
     # limit and be rehomed to /tmp (see the next test).
-    short = Path(tempfile.mkdtemp(prefix="xdg-", dir="/tmp"))
+    short = Path(tempfile.mkdtemp(prefix="root-", dir="/tmp"))
     try:
-        monkeypatch.setenv("XDG_CONFIG_HOME", str(short))
+        monkeypatch.setenv("LLM_ROSETTA_HOME", str(short))
         socket = TunnelConfig(user="u").socket
         assert socket.is_relative_to(short)
         assert socket.parent.name == "tunnel"
@@ -304,7 +307,7 @@ def test_xdg_config_home_moves_the_default_location(monkeypatch, tmp_path):
 def test_a_home_too_deep_for_a_unix_socket_is_refused(monkeypatch, tmp_path):
     """``sockaddr_un.sun_path`` is ~100 bytes; past that ssh silently truncates
     and the socket can never be found again, so it is an error, not a fallback."""
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ("d" * 120)))
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path / ("d" * 120)))
     with pytest.raises(TunnelError) as caught:
         _ = TunnelConfig(user="u").socket
     assert "too long" in str(caught.value)

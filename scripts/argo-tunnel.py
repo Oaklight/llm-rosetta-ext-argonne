@@ -124,7 +124,8 @@ DEFAULT_BIND = "127.0.0.1"
 DEFAULT_CONTROL_PERSIST = "8h"
 
 #: Where this tool puts its control socket when ``ssh_config`` puts none.
-#: ``%s`` is the data directory: ``$XDG_CONFIG_HOME`` or ``~/.config``.
+#: ``%s`` is the ROOT's state directory (``LLM_ROSETTA_HOME``, else the
+#: per-user default).
 CONTROL_SOCKET_SUBDIR = "tunnel"
 
 #: ``sockaddr_un.sun_path`` is 108 bytes on Linux and 104 on macOS, so a
@@ -184,6 +185,48 @@ def _atomic_write(path: Path, content: str) -> None:
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
+
+
+def _root() -> Path:
+    """The gateway's one ROOT, resolved with the standard library only.
+
+    This module stays runnable as a standalone script, so it cannot import
+    ``llm_rosetta.paths``; this table mirrors that module (and its test).  A
+    default ROOT never falls back to ``/``: a uid with no passwd entry would
+    write into the image root.
+    """
+    raw = os.environ.get("LLM_ROSETTA_HOME")
+    if raw:
+        path = Path(raw).expanduser()
+        return path if path.is_absolute() else Path(os.path.abspath(path))
+    home = Path.home()
+    if home == Path(home.anchor):
+        raise TunnelError(
+            "cannot choose a state directory: the home directory is "
+            f"{str(home)!r}; set LLM_ROSETTA_HOME"
+        )
+    if sys.platform.startswith("win"):
+        base = os.environ.get("LOCALAPPDATA")
+        if base and os.path.isabs(base):
+            return Path(base) / "llm-rosetta"
+        return home / "AppData" / "Local" / "llm-rosetta"
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support" / "llm-rosetta"
+    xdg = os.environ.get("XDG_DATA_HOME")
+    if xdg and os.path.isabs(xdg):
+        return Path(xdg) / "llm-rosetta"
+    return home / ".local" / "share" / "llm-rosetta"
+
+
+def _lock_directory(config: TunnelConfig) -> Path:
+    """The directory holding this tool's process lock.
+
+    The default is ``<ROOT>/state/locks/argo-tunnel``; ``--state-dir`` keeps
+    the lock beside the profile it protects.
+    """
+    if config.state_dir is not None:
+        return Path(config.state_dir).expanduser() / CONTROL_SOCKET_SUBDIR
+    return _root() / "state" / "locks" / "argo-tunnel"
 
 
 @contextmanager
@@ -587,18 +630,16 @@ class TunnelConfig:
 
     @property
     def data_dir(self) -> Path:
-        """This tool's own state directory.
+        """The directory this tool keeps its profile in.
 
-        The gateway's data directory is the natural home for a socket that
-        exists to serve it, and it is the one location an operator already
-        knows how to back up, move or remove.  ``$XDG_CONFIG_HOME`` is
-        honoured because that is where the gateway puts its config.
+        The profile is data — it holds the target, the login and the key — so
+        it lives under the gateway's ``data/``, the directory an operator
+        backs up and moves.  ``--state-dir`` moves both the profile and the
+        socket for an operator who wants one private directory.
         """
         if self.state_dir is not None:
             return Path(self.state_dir).expanduser()
-        base = os.environ.get("XDG_CONFIG_HOME", "").strip()
-        root = Path(base).expanduser() if base else Path.home() / ".config"
-        return root / "llm-rosetta-gateway"
+        return _root() / "data"
 
     def _socket_name(self) -> str:
         """A file name that is unique to this target.
@@ -646,7 +687,10 @@ class TunnelConfig:
                 )
             return path
 
-        directory = self.data_dir / CONTROL_SOCKET_SUBDIR
+        if self.state_dir is not None:
+            directory = Path(self.state_dir).expanduser() / CONTROL_SOCKET_SUBDIR
+        else:
+            directory = _root() / "state" / CONTROL_SOCKET_SUBDIR
         candidate = directory / self._socket_name()
         if len(os.fsencode(candidate)) > _MAX_SOCKET_PATH:
             raise TunnelError(
@@ -1629,7 +1673,7 @@ def _main(argv: Sequence[str] | None) -> int:
         "logout": tunnel.logout,
     }
     try:
-        with _state_lock(config.data_dir / "tunnel"):
+        with _state_lock(_lock_directory(config)):
             if args.command == "auth":
                 previous = tunnel.master_state()
                 if previous == TunnelState.WEDGED:

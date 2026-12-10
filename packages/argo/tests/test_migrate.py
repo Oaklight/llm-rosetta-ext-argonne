@@ -111,3 +111,10 @@ def test_config_locates_and_shows_the_document(
 
 def test_config_without_a_file_points_at_migrate(tmp_path: Path) -> None:
     assert config.main([str(tmp_path / "missing.jsonc")]) == 2
+
+
+def test_the_default_config_lives_at_the_root(tmp_path, monkeypatch):
+    from llm_rosetta_ext.argo.migrate import default_config_path
+
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    assert default_config_path() == tmp_path / "argo.jsonc"
