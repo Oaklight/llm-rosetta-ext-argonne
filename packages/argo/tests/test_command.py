@@ -43,4 +43,4 @@ def test_the_help_summary_is_in_the_manifest_not_the_docstring():
     assert "Open and manage the SSH tunnel" in commands_text
     assert "Create a gateway config for the Argo lanes" in commands_text
     assert "Translate a legacy argo-proxy config" in commands_text
-    assert "Show, locate or edit the migrated gateway config" in commands_text
+    assert "Show, locate or edit only the Argo part of the gateway config" in commands_text
