@@ -1,7 +1,7 @@
 """``llm-rosetta asksage init``: create a gateway config interactively.
 
 The AskSage equivalent of ``argo init``.  It asks for one or more account keys,
-the server base URL and the upstream timeout, probes the model list once
+the server base URL and the upstream timeout, writes only the models the operator names
 (free), and writes the document with the same builder the migration uses.
 
 The listening address and port are not part of it: they belong to the gateway
@@ -14,7 +14,6 @@ that ``ASKSAGE_TOKEN_EMAIL`` is needed by the shims.
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -58,12 +57,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="account key; repeat for several keys (weights are all 1)",
     )
     parser.add_argument("--base-url", help="AskSage server base URL")
+    parser.add_argument(
+        "--email", help="account email the AskSage API key belongs to"
+    )
     parser.add_argument("--timeout", type=float, help="upstream timeout in seconds")
     parser.add_argument(
+        "--models",
         "--model",
+        dest="model",
         action="append",
         default=None,
-        help="model id; repeat for several (default: one free /models probe)",
+        help="model id; repeat for several (default: none)",
     )
     parser.add_argument(
         "--cert-path", help="CA bundle for the upstream (SSL_CERT_FILE)"
@@ -79,9 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="replace an existing config instead of merging into it",
     )
     parser.add_argument(
-        "--no-probe",
-        action="store_true",
-        help="do not call /models; use --model or an empty model list",
+        "--no-probe", action="store_true", help=argparse.SUPPRESS
     )
     parser.add_argument(
         "--no-input",
@@ -129,27 +131,26 @@ def collect(args: argparse.Namespace, ask: Ask) -> dict[str, Any]:
     cert = args.cert_path
     if cert is None and not args.no_input:
         cert = answer("CA bundle path (blank for the system trust store)", "") or ""
+    email = args.email
+    if email is None and not args.no_input:
+        email = answer("AskSage account email (blank to set later)", "") or ""
 
     return {
         "api_keys": [{"key": key.strip(), "weight": 1} for key in keys],
         "asksage_server_base_url": base_url,
         "timeout_seconds": timeout,
         "cert_path": cert,
+        "email": (email or "").strip(),
     }
 
 
 def _model_ids(args: argparse.Namespace, legacy: dict[str, Any]) -> list[str]:
-    """Return the declared models, else one free probe's answer."""
-    if args.model:
-        return [str(model) for model in args.model]
-    if args.no_probe:
-        return []
-    keys = migrate.normalize_keys(legacy)
-    return migrate.probe_models(migrate.server_base_url(legacy), keys[0].key)
+    """Return only the models the operator named; init never probes."""
+    return [str(model) for model in args.model or ()]
 
 
 def main(argv: Sequence[str] | None = None, *, ask: Ask | None = None) -> int:
-    """Ask, probe, build, write, and print the command that serves it."""
+    """Ask, build, write, and print the command that serves it."""
     args = build_parser().parse_args(None if argv is None else list(argv))
     if not args.no_input and not sys.stdin.isatty():  # pragma: no cover - tty
         print(
@@ -197,10 +198,10 @@ def main(argv: Sequence[str] | None = None, *, ask: Ask | None = None) -> int:
             "Fetch models, then add the ids.",
             file=sys.stderr,
         )
-    if not (os.environ.get("ASKSAGE_TOKEN_EMAIL") or os.environ.get("ASKSAGE_EMAIL")):
+    if not legacy.get("email"):
         print(
-            "set ASKSAGE_TOKEN_EMAIL=you@anl.gov before starting: the shims mint "
-            "their token from it.",
+            "no account email was collected; set Account email on the provider "
+            "in the admin panel, or re-run with --email.",
             file=sys.stderr,
         )
     return 0

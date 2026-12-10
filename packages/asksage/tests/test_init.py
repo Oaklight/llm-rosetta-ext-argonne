@@ -32,11 +32,12 @@ def test_no_input_uses_the_documented_defaults() -> None:
     assert "host" not in legacy and "port" not in legacy
     assert legacy["asksage_server_base_url"] == "https://api.asksage.anl.gov/server"
     assert legacy["timeout_seconds"] == 30.0
+    assert legacy["email"] == ""
 
 
 def test_answers_fill_the_missing_flags() -> None:
     args = init.build_parser().parse_args([])
-    answers = iter(["k-1", "", "12.5", "/tmp/ca.pem"])
+    answers = iter(["k-1", "", "12.5", "/tmp/ca.pem", "me@anl.gov"])
 
     def ask(prompt: str, default: str | None) -> str:
         value = next(answers, "")
@@ -48,6 +49,7 @@ def test_answers_fill_the_missing_flags() -> None:
     assert "host" not in legacy and "port" not in legacy
     assert legacy["timeout_seconds"] == 12.5
     assert legacy["cert_path"] == "/tmp/ca.pem"
+    assert legacy["email"] == "me@anl.gov"
 
 
 def test_main_writes_the_document(
@@ -60,6 +62,8 @@ def test_main_writes_the_document(
             "--no-input",
             "--api-key",
             "k-1",
+            "--email",
+            "me@anl.gov",
             "--model",
             "argo:gpt-4o",
             "--output",
@@ -75,6 +79,7 @@ def test_main_writes_the_document(
     name, provider = next(iter(document["providers"].items()))
     assert provider["api_key"] == "k-1"
     assert provider["base_url"].endswith("/openai/v1")
+    assert provider["auth_fields"]["email"] == "me@anl.gov"
     assert document["models"]["argo:gpt-4o"] == name
     assert "gateway serve" in capsys.readouterr().out
 
@@ -153,3 +158,17 @@ def test_ctrl_d_writes_nothing_and_exits_130(
 
     assert init.main(["--output", str(destination)], ask=_eof) == 130
     assert not destination.exists()
+
+
+def test_init_writes_no_models_by_default(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    destination = tmp_path / "config.jsonc"
+
+    code = init.main(
+        ["--no-input", "--api-key", "k-1", "--output", str(destination)]
+    )
+
+    assert code == 0
+    document = _parse(destination.read_text(encoding="utf-8"))
+    assert document["models"] == {}

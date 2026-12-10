@@ -294,14 +294,17 @@ def build_document(
     keys = normalize_keys(legacy)
     names = provider_names(keys)
     base = server_base_url(legacy)
-    providers = {
-        name: {
+    email = str(legacy.get("email") or "").strip()
+    providers: dict[str, Any] = {}
+    for name, api_key in zip(names, keys):
+        entry: dict[str, Any] = {
             "shim": CHAT_SHIM,
             "base_url": base + CHAT_PATH,
             "api_key": api_key.key,
         }
-        for name, api_key in zip(names, keys)
-    }
+        if email:
+            entry["auth_fields"] = {"email": email}
+        providers[name] = entry
     return {
         "config_version": 1,
         "extensions": EXTENSIONS,
@@ -330,7 +333,8 @@ def render(
         "//",
         "// `extensions.install` asks the gateway to fetch the AskSage shims from",
         "// https://github.com/Oaklight/llm-rosetta-ext-argonne on start.",
-        "// The shims' token exchange needs ASKSAGE_TOKEN_EMAIL (your ANL email).",
+        "// The shims' token exchange needs the account email: set Account email",
+        "// on the provider, or export ASKSAGE_TOKEN_EMAIL (your ANL email).",
         "// A legacy `cert_path` becomes SSL_CERT_FILE in the gateway's environment.",
     ]
     return "\n".join(header) + "\n" + json.dumps(document, indent=2) + "\n"

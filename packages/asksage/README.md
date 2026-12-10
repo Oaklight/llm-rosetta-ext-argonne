@@ -157,9 +157,16 @@ llm-rosetta discovers the extension through the `llm_rosetta.extensions` entry p
 that move that deployment onto the gateway:
 
 ```bash
+llm-rosetta asksage init    [--api-key KEY]... [--email ADDRESS] [--models ID]... [--output PATH] [--force]
 llm-rosetta asksage migrate [config.yaml] [--output PATH] [--force] [--print] [--no-probe]
 llm-rosetta asksage config  [--path|--show|--edit] [PATH]
 ```
+
+`init` writes the AskSage providers and no models by default; declare ids with
+`--models` (repeatable) or add them in the admin panel. It no longer probes the
+catalogue. Pass `--email` to write the account email into each provider's
+`auth_fields`; the token exchange reads that field first, so no environment
+variable is then needed.
 
 `migrate` maps `api_keys` (or the deprecated `api_key`) to one provider per key,
 keeps the legacy weights on the model entries, maps the server URL, host, port
@@ -171,8 +178,9 @@ config are not preserved. `--force` replaces the config instead of merging. It
 then prints the `llm-rosetta-gateway` command, including `SSL_CERT_FILE` when
 the legacy file carried a `cert_path`. The model list comes from the old
 `available_models.json` cache; without it the command makes one free
-`GET /models` call unless `--no-probe` is given. The shims' token exchange still
-needs `ASKSAGE_TOKEN_EMAIL`.
+`GET /models` call unless `--no-probe` is given. The shims' token exchange
+still needs the account email: set **Account email** on the provider (or
+`ASKSAGE_TOKEN_EMAIL`), because the legacy YAML carries no address.
 
 `config` prints the AskSage subset of that config, `--path` prints where it
 lives, and `--edit` opens the shared config in `$EDITOR`.
