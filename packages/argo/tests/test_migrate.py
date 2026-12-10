@@ -96,13 +96,17 @@ def test_config_locates_and_shows_the_document(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     out = tmp_path / "argo.jsonc"
-    out.write_text("// header\n{}\n", encoding="utf-8")
+    out.write_text(
+        '// header\n{"providers": {"argo-chat": '
+        '{"shim": "argo--chat_completions"}}, "models": {}}\n',
+        encoding="utf-8",
+    )
 
     assert config.main([str(out), "--path"]) == 0
     assert str(out) in capsys.readouterr().out
 
     assert config.main([str(out)]) == 0
-    assert "// header" in capsys.readouterr().out
+    assert "argo-chat" in capsys.readouterr().out
 
 
 def test_config_without_a_file_points_at_migrate(tmp_path: Path) -> None:

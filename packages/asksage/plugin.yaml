@@ -1,7 +1,7 @@
 # One manifest per extension folder.  Draft schema: see AGENTS.md.
 id: asksage
 name: AskSage
-version: 0.5.3
+version: 0.5.4
 maturity: experimental
 requires:
   surface: 1
@@ -16,8 +16,8 @@ provides:
       en: "Translate a legacy asksage-proxy config into a gateway config."
       zh: "将旧的 asksage-proxy 配置迁移为网关配置。"
     config:
-      en: "Show, locate or edit the migrated gateway config."
-      zh: "查看、定位或编辑迁移后的网关配置。"
+      en: "Show, locate or edit only the AskSage part of the gateway config."
+      zh: "仅查看、定位或编辑网关配置中属于AskSage的部分。"
 summary:
   en: "AskSage (Argonne deployment) shims for the chat, responses, messages, Google generate and embeddings lanes, with the key-to-token exchange, plus the `migrate`/`config` commands that move an old asksage-proxy deployment onto the gateway."
   zh: "AskSage（Argonne 部署）的 chat、responses、messages、Google generate、embeddings 通道 shim，附账户密钥换令牌的凭据交换，以及把旧 asksage-proxy 部署迁移到网关的 `migrate`/`config` 命令。"
