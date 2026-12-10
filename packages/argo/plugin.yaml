@@ -1,7 +1,7 @@
 # One manifest per extension folder.  Draft schema: see AGENTS.md.
 id: argo
 name: Argo (Argonne)
-version: 0.5.0
+version: 0.5.1
 maturity: experimental
 requires:
   surface: 1
@@ -12,6 +12,9 @@ provides:
     tunnel:
       en: "Open and manage the SSH tunnel to the Argo endpoint."
       zh: "建立并管理通往 Argo 端点的 SSH 隧道。"
+    init:
+      en: "Create a gateway config for the Argo lanes, interactively."
+      zh: "交互式为 Argo 通道创建网关配置。"
     migrate:
       en: "Translate a legacy argo-proxy config into a gateway config."
       zh: "将旧的 argo-proxy 配置迁移为网关配置。"
