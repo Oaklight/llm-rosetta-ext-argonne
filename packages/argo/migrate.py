@@ -26,6 +26,7 @@ operator runs ``llm-rosetta argo tunnel auth`` once and sets each provider's
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import sys
 from datetime import datetime, timezone
@@ -60,10 +61,44 @@ class MigrationError(ValueError):
     """The legacy document cannot become a gateway config."""
 
 
+def _root() -> Path:
+    """The gateway's one ROOT.
+
+    ``llm_rosetta.api.paths`` owns the table from 0.14.0.dev57 on.  A core
+    from before that release has no such name, and the extension still has to
+    run against it: the same table is applied here with the standard library.
+    """
+    try:
+        from llm_rosetta.api import paths
+    except ImportError:
+        pass
+    else:
+        return paths.root()
+    raw = os.environ.get("LLM_ROSETTA_HOME")
+    if raw:
+        path = Path(raw).expanduser()
+        return path if path.is_absolute() else Path(os.path.abspath(path))
+    home = Path.home()
+    if sys.platform.startswith("win"):
+        base = os.environ.get("LOCALAPPDATA")
+        if base and os.path.isabs(base):
+            return Path(base) / "llm-rosetta"
+        return home / "AppData" / "Local" / "llm-rosetta"
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support" / "llm-rosetta"
+    xdg = os.environ.get("XDG_DATA_HOME")
+    if xdg and os.path.isabs(xdg):
+        return Path(xdg) / "llm-rosetta"
+    return home / ".local" / "share" / "llm-rosetta"
+
+
 def default_config_path() -> Path:
-    """Return the path ``migrate`` writes and ``config`` reads."""
-    base = Path.home() / ".config" / "llm-rosetta"
-    return base / "argo.jsonc"
+    """Return the path ``migrate`` writes and ``config`` reads.
+
+    The file sits at the ROOT, beside ``config.jsonc`` and the directories
+    the gateway serves (``LLM_ROSETTA_HOME`` moves all of them together).
+    """
+    return _root() / "argo.jsonc"
 
 
 def find_legacy(explicit: str | Path | None = None) -> Path | None:
