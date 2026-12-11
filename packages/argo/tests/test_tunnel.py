@@ -361,7 +361,7 @@ def test_persist_falls_back_to_our_default_when_ssh_says_no(monkeypatch):
     """``ssh -G`` prints ``controlpersist no`` when nobody configured one: it is
     the default, not a choice, so it must not be propagated."""
     _with_ssh_g(monkeypatch, {"controlpersist": "no"})
-    assert TunnelConfig(user="u").effective_control_persist() == "8h"
+    assert TunnelConfig(user="u").effective_control_persist() == "0"
 
 
 def test_persist_honours_the_systems_value(monkeypatch):
@@ -374,6 +374,30 @@ def test_an_explicit_persist_beats_the_systems(monkeypatch):
     assert (
         TunnelConfig(user="u", control_persist="1h").effective_control_persist() == "1h"
     )
+
+
+def test_persist_cli_beats_environment_and_ssh_config(monkeypatch):
+    _with_ssh_g(monkeypatch, {"controlpersist": "14400"})
+    monkeypatch.setenv("ARGO_TUNNEL_CONTROL_PERSIST", "2h")
+    assert _config_from_args(_args("auth")).effective_control_persist() == "2h"
+    assert (
+        _config_from_args(_args("auth", control_persist="1h"))
+        .effective_control_persist()
+        == "1h"
+    )
+
+
+def test_default_persist_reaches_the_auth_command(monkeypatch):
+    _with_ssh_g(monkeypatch, {})
+    runner = FakeRunner([_absent_check(), CommandResult(0)])
+    _tunnel(runner).auth()
+    assert "ControlPersist=0" in runner.argvs[-1]
+
+
+def test_persist_help_explains_the_default():
+    help_text = " ".join(_build_parser().format_help().split())
+    assert "0 means indefinitely" in help_text
+    assert "else 0" in help_text
 
 
 def test_the_same_persist_reaches_the_auth_command(monkeypatch):
