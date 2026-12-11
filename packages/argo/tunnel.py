@@ -112,7 +112,7 @@ DEFAULT_BIND = "127.0.0.1"
 #: This is the interval the operator does not have to authenticate again.
 #: Only used when the operator's own ``ssh_config`` says nothing: a
 #: ``ControlPersist`` the system set is theirs, and is left alone.
-DEFAULT_CONTROL_PERSIST = "8h"
+DEFAULT_CONTROL_PERSIST = "0"
 
 #: Where this tool puts its control socket when ``ssh_config`` puts none.
 #: ``%s`` is the ROOT's state directory (``LLM_ROSETTA_HOME``, else the
@@ -1440,8 +1440,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--control-persist",
         default=argparse.SUPPRESS,
         help=(
-            "how long the master survives idle; defaults to the operator's "
-            f"ssh_config ControlPersist, else {DEFAULT_CONTROL_PERSIST}"
+            "how long the master survives idle (0 means indefinitely); "
+            "defaults to the operator's ssh_config ControlPersist, "
+            f"else {DEFAULT_CONTROL_PERSIST}"
         ),
     )
     common.add_argument(
