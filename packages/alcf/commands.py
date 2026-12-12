@@ -28,6 +28,7 @@ from llm_rosetta.contracts.auth import (
 )
 
 from . import config as _config
+from .gateway import config_show as _gw_show
 from .auth import AlcfGlobus
 from .model_utils import make_alcf_model_list_transform
 
@@ -76,12 +77,8 @@ def provider_name(cluster: str) -> str:
 
 
 def _auth_state_dir(provider: str, document: Mapping[str, Any] | None) -> Path:
-    """Return the record directory the gateway uses for *provider*.
-
-    The gateway resolves ``server.data_dir`` (``<ROOT>/data`` by default) and
-    appends ``shim-auth/<provider>``.  A standalone login must write to the
-    same place, or the gateway would never see the grant.
-    """
+    """Gateway is the sole writer of shim-auth; read location via its resolution."""
+    from llm_rosetta.api import paths as _paths
     base: Path | None = None
     if isinstance(document, Mapping):
         server = document.get("server")
@@ -89,11 +86,15 @@ def _auth_state_dir(provider: str, document: Mapping[str, Any] | None) -> Path:
             value = server.get("data_dir")
             if isinstance(value, str) and value.strip():
                 base = Path(value).expanduser()
-                if not base.is_absolute():
-                    base = _config.default_config_path().parent / base
     if base is None:
-        base = _config.default_config_path().parent / "data"
-    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", provider).lstrip(".") or "provider"
+        try:
+            base = _paths.data()
+        except Exception:
+            base = _config.default_config_path().parent / "data"
+    else:
+        if not base.is_absolute():
+            base = _config.default_config_path().parent / base
+    slug = _paths.slug_of(provider)
     return base / "shim-auth" / slug
 
 

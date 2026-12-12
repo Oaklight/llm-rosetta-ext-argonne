@@ -11,12 +11,14 @@ def _bin() -> str:
     return "llm-rosetta"
 
 
-def config_show(config_path: Path | str | None, *, as_json: bool = True) -> dict[str, Any]:
+def config_show(config_path: Path | str | None, *, as_json: bool = True, filter_prefix: str | None = None) -> dict[str, Any]:
     args = [_bin(), "gateway", "config", "show"]
     if config_path:
         args += ["--config", str(config_path)]
     if as_json:
         args += ["--json"]
+    if filter_prefix:
+        args += ["--filter", filter_prefix]
     try:
         out = subprocess.check_output(args, text=True)
     except FileNotFoundError as exc:
