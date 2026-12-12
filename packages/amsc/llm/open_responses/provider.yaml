@@ -1,0 +1,34 @@
+name: amsc--open_responses
+model_type: llm
+format: open_responses
+logo: https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/amsc/assets/genesis.svg
+
+connection:
+  base_url: https://mag.genesis.americansciencecloud.org/v1
+
+# MAG returns OpenAI-style ``resp_`` response ids.  Verified 2026-12-11.
+response_id_prefix: "resp_"
+
+# MAG accepts Codex's ``reasoning`` object but ignores its ``effort``
+# (measured 2026-12-11: X-AmSC-MAG-Applied reports ``effort=default``).  The
+# transform writes the effort into the model string instead.
+reasoning:
+  effort_field: reasoning.effort
+  effort_range: [minimal, max]
+
+hint_msg:
+  en: >-
+    Codex connects here with ``wire_api = "responses"`` and works with openai
+    and microsoft.  Pin one in the model string, e.g. gpt-6-luna@openai or
+    gpt-6-luna@microsoft; the gateway does not forward X-AmSC-MAG-Provider.
+  zh: >-
+    Codex 以 ``wire_api = "responses"`` 接入本通道，openai 与 microsoft 都支持。
+    请在模型名后固定供应商，例如 gpt-6-luna@openai 或 gpt-6-luna@microsoft；网关
+    不会转发 X-AmSC-MAG-Provider 请求头。
+
+# A project with no allocation for the model's provider gets a 403
+# ``amsc_provider_alloc_required``.  That is a billing refusal, not a bad
+# credential: pass it through instead of demoting the serving account.
+error_class_rules:
+  - pattern: "amsc_provider_alloc_required"
+    class: request

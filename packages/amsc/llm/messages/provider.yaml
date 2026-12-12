@@ -1,0 +1,50 @@
+name: amsc--messages
+model_type: llm
+format: messages
+logo: https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/amsc/assets/genesis.svg
+
+# MAG's Anthropic-compatible surface, the one Claude Code uses.  Base URL is
+# the host: the catalog's template appends ``/v1/messages``.
+#
+# MAG validates ``Authorization: Bearer <PAT>`` on this route and answers 401
+# to ``x-api-key`` (measured 2026-12-11).  llm-rosetta's Anthropic scheme sends
+# ``x-api-key``, so this leaf overrides the header name and relies on the
+# vendor's ``auth.py``: the exchange returns the PAT already prefixed with
+# ``Bearer `` for this lane and the raw PAT for every other lane.  Without it
+# every request would be rejected before the body is read.
+connection:
+  base_url: https://mag.genesis.americansciencecloud.org
+  auth_header: Authorization
+
+# MAG ignores ``output_config.effort`` on this surface (measured 2026-12-11);
+# the transform writes the effort into the model string instead.  ``thinking``
+# is left in place: a Claude model served by amazon or google may still read
+# it, though a body field cannot be verified without an allocation.
+#
+# Spelled out because a ``reasoning:`` section replaces the loader's defaults
+# for every field it omits; keep these equal to the Messages base cap.
+reasoning:
+  thinking_modes:
+    auto: adaptive
+    enabled: enabled
+    disabled: disabled
+  effort_field: output_config.effort
+  effort_range: [minimal, max]
+  unsigned_blocks: preserve
+
+hint_msg:
+  en: >-
+    Claude models are served on amazon and google; pin one in the model
+    string, e.g. claude-haiku@amazon.  A versioned Claude name such as
+    claude-haiku-5-5 needs the provider before it accepts an effort modifier.
+  zh: >-
+    Claude 模型由 amazon 和 google 提供；请在模型名后固定供应商，例如
+    claude-haiku@amazon。带版本号的名称（如 claude-haiku-5-5）必须先写供应商才能
+    接受推理强度修饰符。
+
+# A project with no allocation for the model's provider gets a 403
+# ``amsc_provider_alloc_required``.  That is a billing refusal, not a bad
+# credential: pass it through instead of demoting the serving account.
+error_class_rules:
+  - pattern: "amsc_provider_alloc_required"
+    class: request

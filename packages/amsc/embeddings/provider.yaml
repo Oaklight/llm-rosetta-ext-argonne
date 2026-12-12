@@ -1,0 +1,28 @@
+name: amsc--embeddings
+model_type: embeddings
+format: openai
+logo: https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/amsc/assets/genesis.svg
+
+# ``base_url`` carries ``/v1``, so ``default_path`` is the bare tail.  Model
+# discovery reads the shared ``/v1/models`` catalogue; the transform beside
+# this file keeps only the rows MAG marks ``mode: embedding``.
+connection:
+  base_url: https://mag.genesis.americansciencecloud.org/v1
+  default_path: /embeddings
+  models_path: /models
+
+hint_msg:
+  en: >-
+    Embedding models are on the openai, microsoft, amazon, google and cborg
+    providers.  The account's provider allocations apply here exactly as they
+    do to chat.
+  zh: >-
+    嵌入模型分布在 openai、microsoft、amazon、google 和 cborg 供应商上。
+    账户的供应商额度在这里与 chat 通道同样生效。
+
+# A project with no allocation for the model's provider gets a 403
+# ``amsc_provider_alloc_required``.  That is a billing refusal, not a bad
+# credential: pass it through instead of demoting the serving account.
+error_class_rules:
+  - pattern: "amsc_provider_alloc_required"
+    class: request

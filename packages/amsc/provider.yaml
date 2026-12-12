@@ -1,0 +1,28 @@
+# Vendor manifest: the credential and the mark every AmSC MAG lane shares.
+#
+# MAG issues a short-lived personal access token (PAT) from the myAmSC
+# dashboard and expects it as the bearer credential.  The variable is what the
+# vendor's own documentation exports; a provider entry's ``api_key`` wins over
+# it.  The PAT is not tied to a model list: a request is served only when the
+# project holds a spendable allocation for the model's provider
+# (``openai``, ``amazon``, ``google`` or ``microsoft``).  The free ``@cborg``
+# models need no allocation.  A missing allocation is a 403
+# ``amsc_provider_alloc_required``, not an authentication failure.
+logo: https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/amsc/assets/genesis.svg
+group: amsc
+group_label: AmSC MAG
+connection:
+  api_key_env: AMSC_TOKEN
+
+# The model-list hook cannot see the provider entry, but the credential
+# exchange can: it reads this value and publishes it as AMSC_PROVIDERS, which
+# model_utils reads when the admin fetches models.  Free @cborg rows are always
+# kept; an empty value lists every model.
+fields:
+  - key: providers
+    label: Allocated providers
+    placeholder: openai, cborg
+    help: >-
+      Provider buckets this project can spend, comma-separated. Fetched models
+      keep only those @provider rows plus the free @cborg rows. Empty lists
+      every model.

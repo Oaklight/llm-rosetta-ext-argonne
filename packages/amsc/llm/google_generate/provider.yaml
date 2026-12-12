@@ -1,0 +1,40 @@
+name: amsc--google_generate
+model_type: llm
+format: google_generate
+logo: https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/amsc/assets/genesis.svg
+
+# The Gemini API route.  The base URL is the host: the catalog's template
+# appends ``/v1beta/models/{model}:generateContent``.  MAG accepts the PAT in
+# ``X-Goog-Api-Key`` on this route (verified 2026-12-11: an authenticated
+# request is refused only by the project's missing google allocation).
+#
+# There is no model-list endpoint: ``GET /v1beta/models`` answers 404, and
+# ``GET /v1/models`` does not accept ``X-Goog-Api-Key``.  Add models from the
+# MAG dashboard's "Copy model string" or by hand.
+connection:
+  base_url: https://mag.genesis.americansciencecloud.org
+
+# The effort is a model-name modifier in MAG.  This lane cannot rewrite it:
+# the model is in the URL, not the body.  The field below is the Google base
+# cap; whether MAG reads it is unverified (no google allocation on the account
+# used for the 2026-12-11 probes).
+reasoning:
+  effort_field: thinking_level
+  effort_range: [minimal, max]
+
+hint_msg:
+  en: >-
+    This lane serves the Gemini API dialect and needs a google allocation.
+    MAG accepts the PAT in X-Goog-Api-Key.  Model discovery is unavailable:
+    copy a model string from the MAG dashboard and add the model by hand.
+  zh: >-
+    本通道提供 Gemini API 方言，需要 google 额度。MAG 在该路由接受
+    X-Goog-Api-Key 中的 PAT。此路由没有模型发现接口：请从 MAG 面板复制模型名，
+    手动添加模型。
+
+# A project with no allocation for the model's provider gets a 403
+# ``amsc_provider_alloc_required``.  That is a billing refusal, not a bad
+# credential: pass it through instead of demoting the serving account.
+error_class_rules:
+  - pattern: "amsc_provider_alloc_required"
+    class: request
