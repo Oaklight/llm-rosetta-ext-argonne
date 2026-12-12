@@ -8,9 +8,10 @@ logo: https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages
 # template appends.
 #
 # Every chat model is reachable here, including the Claude and Gemini families
-# (the provider's own allocation permitting).  MAG picks a provider when the
-# model string has no ``@provider``; a model served by several providers then
-# answers 400 and must be pinned, e.g. ``claude-haiku@amazon``.
+# (the provider's own allocation permitting).  MAG picks a serving provider
+# when the model string has no ``@provider``; only the Gemini
+# ``generateContent`` route requires a pinned provider for a base served by
+# several (measured 2026-12-11).
 connection:
   base_url: https://mag.genesis.americansciencecloud.org/v1
 

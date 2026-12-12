@@ -11,6 +11,12 @@ logo: https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages
 # There is no model-list endpoint: ``GET /v1beta/models`` answers 404, and
 # ``GET /v1/models`` does not accept ``X-Goog-Api-Key``.  Add models from the
 # MAG dashboard's "Copy model string" or by hand.
+#
+# This route does not choose among several serving providers: a base served by
+# more than one (``gpt-5.6-luna``: openai, amazon) answers 400
+# ``amsc_provider_unresolved``, and ``X-AmSC-MAG-Provider`` is ignored here
+# (measured 2026-12-11).  Keep the ``@provider`` suffix; on a gateway lane set
+# its ``upstream_model`` to the pinned string.
 connection:
   base_url: https://mag.genesis.americansciencecloud.org
 
@@ -27,10 +33,15 @@ hint_msg:
     This lane serves the Gemini API dialect and needs a google allocation.
     MAG accepts the PAT in X-Goog-Api-Key.  Model discovery is unavailable:
     copy a model string from the MAG dashboard and add the model by hand.
+    When a model is served by more than one provider, keep its @provider
+    suffix (or set the lane's upstream model to the suffixed name); this
+    route answers 400 amsc_provider_unresolved without it.
   zh: >-
     本通道提供 Gemini API 方言，需要 google 额度。MAG 在该路由接受
     X-Goog-Api-Key 中的 PAT。此路由没有模型发现接口：请从 MAG 面板复制模型名，
-    手动添加模型。
+    手动添加模型。当模型由多个供应商提供时，模型名必须保留 @provider 后缀（或
+    把该通道的 upstream model 设为带后缀的名字），否则会返回 400
+    amsc_provider_unresolved。
 
 # A project with no allocation for the model's provider gets a 403
 # ``amsc_provider_alloc_required``.  That is a billing refusal, not a bad

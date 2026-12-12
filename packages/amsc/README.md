@@ -58,8 +58,11 @@ MAG names a model as `<base>[:<modifier>]...[@<provider>]`.
 
 - **Provider**: `@openai`, `@amazon`, `@google`, `@microsoft`, `@cborg`. It
   picks the company that serves the model and the allocation bucket charged.
-  Without a suffix MAG chooses a provider; a model served by several providers
-  then answers 400 and must be pinned.
+  Without a suffix the Chat, Responses and Messages routes choose a serving
+  provider. The Gemini `generateContent` route does not: a base served by more
+  than one provider answers 400 `amsc_provider_unresolved`, and the
+  `X-AmSC-MAG-Provider` header does not change that (measured 2026-12-11), so
+  the model string must carry `@provider`.
 - **Effort**: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.
 - **Service tier**: `flex` (discounted, queued).
 - **Compression**: `compact`, `compressed`, `nocompress`.
@@ -80,6 +83,23 @@ provider does not take an effort modifier — `claude-haiku-5-5:high` returns 40
 `amsc_invalid_model_modifier`. Use the family alias (`claude-haiku:high`) or
 name a provider (`claude-haiku-5-5:high@amazon`). The shims do not add an effort
 modifier to a versioned Claude name that has no provider.
+
+### Surfaces are protocol-independent
+
+Measured 2026-12-11: `gpt-5.6-luna@openai` answers 200 on
+`/v1/chat/completions`, `/v1/responses`, `/v1/messages` (an Anthropic body) and
+`/v1beta/models/...:generateContent` (a Gemini body), JSON and SSE alike. The
+free `gemma-4@cborg` also answers on all four. Models on an unallocated bucket
+(`claude-haiku-5-5@amazon`, `gemini-4-carbon@google`) reach the same 403
+allocation gate on every surface, so no surface refuses a model family; the
+only asymmetry is the Gemini route's provider resolution described above.
+
+On a gateway lane, pin the provider by setting the lane's `upstream_model` to
+the suffixed string (for example `gpt-5.6-luna@openai`). The gateway rewrites
+the body model before conversion, so both a chat-source and a Gemini-source
+request send the suffix; verified end to end through a local gateway on
+2026-12-11. A base served by a single provider (`gemini-flash`) needs no
+suffix.
 
 ### Provider support
 
@@ -185,6 +205,9 @@ a PAT from a project holding only an `openai` allocation.
 | `POST /v1beta/models/gemini-flash:generateContent` with `X-Goog-Api-Key` | authenticated; 403 `amsc_provider_alloc_required` (no google allocation) |
 | `GET /v1beta/models` | 404 |
 | Chat `gpt-6-luna@openai`, `gemma-4@cborg`, `gpt-oss-20b@cborg` | 200 |
+| `gpt-5.6-luna@openai` on chat, Responses, Messages and Gemini `generateContent`, JSON and SSE | 200 in each dialect |
+| `gpt-5.6-luna` with no provider on Gemini `generateContent` | 400 `amsc_provider_unresolved`; `X-AmSC-MAG-Provider` does not change it |
+| Gateway lane with `upstream_model: gpt-5.6-luna@openai`, chat-source and Gemini-source | 200; without the suffix both answer 400 |
 | Chat `@amazon`, `@google`, `@microsoft`; unqualified `gpt-oss-120b` | 403 `amsc_provider_alloc_required` |
 | Chat `reasoning_effort=low`, body `service_tier=flex` | 200 but `effort=default`, `service_tier=standard`: the body is ignored |
 | Chat `gpt-6-luna:low`, `gpt-6-luna:high:flex@openai`, `gpt-6-luna:compact@openai` | 200 with `effort=low`, `effort=high; service_tier=flex`, `compression=compact` |
@@ -218,8 +241,9 @@ above all authenticate through that one exchange: raw PAT for Chat, Responses,
 embeddings and Gemini, `Bearer` for Messages.
 
 What was **not** verified: a request served on `amazon`, `google` or
-`microsoft` (the test project holds no allocation there), streaming on any
-lane, and the Gemini `thinking_level` field.
+`microsoft` (the test project holds no allocation there), streaming through
+the gateway (streaming against MAG directly was verified on all four
+surfaces), and the Gemini `thinking_level` field.
 
 ## License
 
