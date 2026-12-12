@@ -1,0 +1,13 @@
+# One manifest per extension folder.  Draft schema: see AGENTS.md.
+id: amsc
+name: AmSC MAG (American Science Cloud)
+version: 0.1.0
+maturity: experimental
+requires:
+  surface: 1
+  ir: 1
+provides:
+  shims: ["amsc--chat_completions", "amsc--google_generate", "amsc--messages", "amsc--open_responses", "amsc--embeddings"]
+summary:
+  en: "American Science Cloud Model Access Gateway (MAG) shims for Chat Completions, Anthropic Messages, Responses, Gemini generate and embeddings, with the model-string rewriting MAG needs for effort and the flex tier."
+  zh: "美国科学云模型访问网关（MAG）的 Chat Completions、Anthropic Messages、Responses、Gemini generate 与 embeddings shim，并把推理强度与 flex 档位改写成 MAG 唯一识别的模型名修饰符。"

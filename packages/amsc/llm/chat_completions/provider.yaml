@@ -1,0 +1,42 @@
+name: amsc--chat_completions
+model_type: llm
+format: chat_completions
+logo: https://cdn.jsdelivr.net/gh/Oaklight/llm-rosetta-ext-argonne@main/packages/amsc/assets/genesis.svg
+
+# MAG's OpenAI-compatible surface.  The host serves chat, Responses and
+# embeddings under one ``/v1``; the path below is the bare tail the catalog's
+# template appends.
+#
+# Every chat model is reachable here, including the Claude and Gemini families
+# (the provider's own allocation permitting).  MAG picks a provider when the
+# model string has no ``@provider``; a model served by several providers then
+# answers 400 and must be pinned, e.g. ``claude-haiku@amazon``.
+connection:
+  base_url: https://mag.genesis.americansciencecloud.org/v1
+
+# MAG ignores the body's ``reasoning_effort`` (measured 2026-12-11); the
+# transform beside this file writes the effort into the model string instead.
+reasoning:
+  effort_field: reasoning_effort
+  effort_range: [minimal, max]
+
+hint_msg:
+  en: >-
+    AmSC MAG authenticates with a short-lived PAT from the myAmSC dashboard;
+    export AMSC_TOKEN or paste the PAT as the API key.  A request is served
+    only when your project holds an allocation for the model's provider
+    (openai, amazon, google or microsoft); the free @cborg models need none.
+    Append :high, :flex or @provider to the model name to choose effort, the
+    flex tier or a provider.
+  zh: >-
+    AmSC MAG 使用 myAmSC 面板签发的短期 PAT 认证：设置 AMSC_TOKEN，或直接把 PAT
+    填进 API Key。只有当项目持有模型所属供应商（openai、amazon、google、
+    microsoft）的额度时请求才会被服务；免费的 @cborg 模型不需要额度。可在模型名
+    后加 :high、:flex 或 @provider 选择推理强度、flex 档位或供应商。
+
+# A project with no allocation for the model's provider gets a 403
+# ``amsc_provider_alloc_required``.  That is a billing refusal, not a bad
+# credential: pass it through instead of demoting the serving account.
+error_class_rules:
+  - pattern: "amsc_provider_alloc_required"
+    class: request
