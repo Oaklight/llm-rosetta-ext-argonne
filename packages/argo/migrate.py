@@ -37,6 +37,9 @@ from typing import Any, Mapping
 
 from llm_rosetta.contracts.yaml import load as load_yaml
 
+from .gateway import config_apply as _gw_apply
+from .gateway import config_show as _gw_show
+
 #: Where the old proxy looked for its config, in its own order.
 LEGACY_NAMES = (
     "config.yaml",
@@ -302,17 +305,18 @@ def strip_jsonc(text: str) -> str:
 
 
 def load_document(path: Path) -> dict[str, Any]:
-    """Read a gateway JSONC config.
+    """Read the gateway config through the gateway itself.
 
     Raises:
-        MigrationError: The file is not JSONC or is not an object.
+        MigrationError: The gateway is unavailable or refused the read.
     """
     try:
-        document = json.loads(strip_jsonc(path.read_text(encoding="utf-8")))
-    except (OSError, ValueError) as exc:
-        raise MigrationError(f"cannot read {path} as JSONC: {exc}") from exc
+        data = _gw_show(path)
+    except Exception as exc:  # noqa: BLE001 - gateway's own words
+        raise MigrationError(f"cannot read {path} through the gateway: {exc}") from exc
+    document = data.get("document")
     if not isinstance(document, dict):
-        raise MigrationError(f"{path} is not a JSON object")
+        raise MigrationError(f"the gateway returned no config document for {path}")
     return document
 
 
@@ -377,8 +381,37 @@ def write_document(
             be written.
     """
     merged = path.exists() and not force
-    document = merge_document(load_document(path), incoming) if merged else dict(incoming)
-    write(path, render(document, source=source, generator=generator), force=True)
+    existing: dict[str, Any] = {}
+    if merged:
+        existing = load_document(path)
+    elif path.exists():
+        # A forced replace must still name the entries it removes, and a file
+        # the operator could not read is replaced whole rather than refused.
+        try:
+            existing = load_document(path)
+        except MigrationError:
+            existing = {}
+    document = merge_document(existing, incoming) if merged else dict(incoming)
+    # The patch names only this extension's own entries; a forced replace also
+    # names what it removes, since a patch never deletes what it does not
+    # mention.
+    patch = {
+        key: dict(incoming[key])
+        for key in ("providers", "models")
+        if isinstance(incoming.get(key), dict)
+    }
+    # The gateway owns the listen address: an existing server section is kept,
+    # a document without one takes the legacy values.
+    if isinstance(incoming.get("server"), dict) and not existing.get("server"):
+        patch["server"] = dict(incoming["server"])
+    if "extensions" in document:
+        patch["extensions"] = document["extensions"]
+    result = _gw_apply(patch, path, replace=force)
+    if not result.get("ok"):
+        errors = result.get("errors") or [
+            str(result.get("error") or result.get("raw") or "apply failed")
+        ]
+        raise MigrationError("; ".join(errors))
     return merged
 
 

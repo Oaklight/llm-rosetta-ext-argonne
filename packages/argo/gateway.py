@@ -8,7 +8,10 @@ from typing import Any
 
 
 def _bin() -> str:
-    return "llm-rosetta"
+    """The dispatcher to call; ``LLM_ROSETTA_BIN`` overrides it (tests, dev)."""
+    import os
+
+    return os.environ.get("LLM_ROSETTA_BIN") or "llm-rosetta"
 
 
 def config_show(config_path: Path | str | None, *, as_json: bool = True, filter_prefix: str | None = None) -> dict[str, Any]:
@@ -26,8 +29,15 @@ def config_show(config_path: Path | str | None, *, as_json: bool = True, filter_
     return json.loads(out) if as_json else {"raw": out}
 
 
-def config_apply(patch: dict[str, Any], config_path: Path | str | None) -> dict[str, Any]:
+def config_apply(
+    patch: dict[str, Any],
+    config_path: Path | str | None,
+    *,
+    replace: bool = False,
+) -> dict[str, Any]:
     args = [_bin(), "gateway", "config", "apply", "--json"]
+    if replace:
+        args.append("--replace")
     if config_path:
         args += ["--config", str(config_path)]
     try:
