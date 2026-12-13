@@ -9,6 +9,11 @@ on:
 env:
   CORE_SPEC: "llm-rosetta>=0.14.0.dev45"
   CORE_INDEX: "https://test.pypi.org/simple/"
+  # Temporary until the next core release reaches TestPyPI: the extensions now
+  # ask the gateway for its state (`gateway config show/apply --json`,
+  # `gateway credential --json`), which only exists on this branch. Drop the
+  # variable and the two git installs when that release ships.
+  CORE_GIT: "git+https://github.com/Oaklight/llm-rosetta.git@feat/ext-gw-config-apply"
 
 jobs:
   layout:
@@ -33,7 +38,10 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       # The asksage embeddings tests import the gateway distribution.
-      - run: python -m pip install --pre "$CORE_SPEC" llm-rosetta-gateway pytest pyyaml --extra-index-url "$CORE_INDEX"
+      - run: |
+          python -m pip install "llm-rosetta @ ${CORE_GIT}#subdirectory=packages/llm-rosetta" \
+            "llm-rosetta-gateway @ ${CORE_GIT}#subdirectory=packages/llm-rosetta-gateway" \
+            pytest pyyaml
       - name: Check every folder and every wheel
         run: |
           for folder in packages/*/; do llm-rosetta ext check "$folder" --no-build; done
@@ -52,6 +60,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install --pre "$CORE_SPEC" --extra-index-url "$CORE_INDEX"
+      - run: python -m pip install "llm-rosetta @ ${CORE_GIT}#subdirectory=packages/llm-rosetta"
       - name: The index builds and the installer reads it
         run: python scripts/build_index.py --relative --out dist
