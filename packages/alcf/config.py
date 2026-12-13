@@ -1,13 +1,14 @@
-"""Config I/O for the ``llm-rosetta alcf`` commands.
+"""Config helpers for the ``llm-rosetta alcf`` commands.
 
-The gateway has one config at its ROOT (``<ROOT>/config.jsonc``); there is no
-per-vendor file.  These helpers read that document, fold the ALCF providers and
-models into it, and write it back.
+The gateway owns ``config.jsonc``: this module never reads or writes that file.
+Reads go through ``llm-rosetta gateway config show --json`` and writes through
+``llm-rosetta gateway config apply --json`` (patch merge, whole-batch
+validation, the config lock and the atomic write are the gateway's), both via
+:mod:`llm_rosetta_ext.alcf.gateway`.
 
-Merging replaces only entries whose shim starts with ``alcf_``.  Another
-vendor's providers, models, the gateway's ``server`` section and unknown
-top-level keys are preserved; a model that belongs to another vendor is never
-taken over.
+What stays here is the ALCF-specific logic: which entries this extension owns
+(shim prefix ``alcf_``), the subset view, and the merge rules that keep another
+vendor's providers and models untouched.
 """
 
 from __future__ import annotations
@@ -20,6 +21,9 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from .gateway import config_apply as _gw_apply
+from .gateway import config_show as _gw_show
 
 #: Every provider this extension owns declares a shim with this prefix.
 SHIM_PREFIX = "alcf_"
@@ -65,7 +69,7 @@ def default_config_path() -> Path:
     return root() / "config.jsonc"
 
 
-def strip_jsonc(text: str) -> str:
+def strip_jsonc(text: str) -> str:  # noqa: D401 - kept for tests; ext no longer parses JSONC
     """Drop comments and trailing commas so *text* parses as JSON."""
     out: list[str] = []
     index = 0
@@ -107,17 +111,18 @@ def strip_jsonc(text: str) -> str:
 
 
 def load_document(path: Path) -> dict[str, Any]:
-    """Read a gateway JSONC config.
+    """Read the gateway config through the gateway itself.
 
     Raises:
-        ConfigError: The file is not JSONC or is not an object.
+        ConfigError: The gateway is unavailable or refused the read.
     """
     try:
-        document = json.loads(strip_jsonc(path.read_text(encoding="utf-8")))
-    except (OSError, ValueError) as exc:
-        raise ConfigError(f"cannot read {path} as JSONC: {exc}") from exc
+        data = _gw_show(path)
+    except Exception as exc:  # noqa: BLE001 - gateway's own words
+        raise ConfigError(f"cannot read {path} through the gateway: {exc}") from exc
+    document = data.get("document")
     if not isinstance(document, dict):
-        raise ConfigError(f"{path} is not a JSON object")
+        raise ConfigError(f"the gateway did not return a config document for {path}")
     return document
 
 
@@ -306,21 +311,44 @@ def write_document(
     generator: str = "llm-rosetta alcf init",
     force: bool = False,
 ) -> tuple[bool, list[str]]:
-    """Write *incoming*, merging into an existing config unless *force*.
+    """Apply *incoming* to the gateway config through the gateway.
+
+    With *force* the ALCF entries replace the extension's own ones outright;
+    otherwise the merge rules of :func:`merge_document` decide what may be
+    written, and the patch that follows is sent to
+    ``gateway config apply --json``.
 
     Returns:
-        ``(merged, skipped_models)``: whether an existing file was merged
+        ``(merged, skipped_models)``: whether an existing document was merged
         into, and the model names kept because another vendor owns them.
 
     Raises:
-        ConfigError: The existing file cannot be read or the result cannot be
-            written.
+        ConfigError: The gateway refused the patch (validation, conflict) or
+            is unavailable.
     """
     merged = path.exists() and not force
     skipped: list[str] = []
+    existing: dict[str, Any] = {}
+    if path.exists():
+        existing = load_document(path)
     if merged:
-        document, skipped = merge_document(load_document(path), incoming)
+        document, skipped = merge_document(existing, incoming)
     else:
         document = dict(incoming)
-    write(path, render(document, source=source, generator=generator), force=True)
+    # The patch names only this extension's own entries: another vendor's
+    # entry is never rewritten just because it sat in the same document.
+    patch = {
+        key: dict(incoming[key])
+        for key in ("providers", "models")
+        if isinstance(incoming.get(key), dict)
+    }
+    if "extensions" in document:
+        # Lists are replaced whole by a patch, so the merged union is sent.
+        patch["extensions"] = document["extensions"]
+    result = _gw_apply(patch, path, replace=force)
+    if not result.get("ok"):
+        errors = result.get("errors") or [
+            str(result.get("error") or result.get("raw") or "apply failed")
+        ]
+        raise ConfigError("; ".join(errors))
     return merged, skipped

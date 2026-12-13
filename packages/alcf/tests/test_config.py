@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -49,9 +50,17 @@ def test_the_default_config_lives_at_the_root(tmp_path, monkeypatch):
     assert config.default_config_path() == tmp_path / "config.jsonc"
 
 
-def test_jsonc_comments_and_trailing_commas_are_read(tmp_path: Path) -> None:
-    path = _write(tmp_path, EXISTING + "// trailing\n")
-    document = config.load_document(path)
+def test_the_gateway_is_the_only_reader(monkeypatch, tmp_path: Path) -> None:
+    """load_document asks the gateway; it never parses the file itself."""
+    seen: dict[str, object] = {}
+
+    def fake_show(path, **_kw):
+        seen["path"] = path
+        return {"document": json.loads(config.strip_jsonc(EXISTING))}
+
+    monkeypatch.setattr(config, "_gw_show", fake_show)
+    document = config.load_document(tmp_path / "config.jsonc")
+    assert seen["path"] == tmp_path / "config.jsonc"
     assert set(document["providers"]) == {"alcf-metis", "openai"}
 
 
@@ -90,14 +99,46 @@ def test_a_provider_name_owned_by_another_vendor_is_refused() -> None:
         config.merge_document(existing, incoming)
 
 
-def test_write_document_merges_unless_forced(tmp_path: Path) -> None:
-    path = _write(tmp_path, '{"providers": {"openai": {"shim": "chat_completions"}}}')
-    merged, _ = config.write_document(path, INCOMING, source="test")
+def test_write_document_sends_a_patch_to_the_gateway(monkeypatch, tmp_path: Path) -> None:
+    """The extension never writes the file: it hands a patch to the gateway."""
+    path = _write(tmp_path, EXISTING)
+    patches: list[dict] = []
+
+    monkeypatch.setattr(config, "_gw_show", lambda p, **_kw: {"document": json.loads(config.strip_jsonc(EXISTING))})
+    monkeypatch.setattr(config, "_gw_apply", lambda patch, p, **_kw: patches.append(patch) or {"ok": True})
+
+    merged, skipped = config.write_document(path, INCOMING, source="test")
     assert merged is True
-    document = config.load_document(path)
-    assert "openai" in document["providers"]
+    assert skipped == ["only-openai"]
+    assert patches[0]["providers"]["alcf-tara"]["shim"] == "alcf_tara--chat_completions"
+    # Another vendor's entry survives: the patch simply does not name it.
+    assert "openai" not in patches[0]["providers"]
+
+
+def test_a_forced_replace_asks_the_gateway_to_replace(monkeypatch, tmp_path: Path) -> None:
+    path = _write(tmp_path, EXISTING)
+    calls: list[dict] = []
+
+    def fake_apply(patch, p, **kw):
+        calls.append({"patch": patch, **kw})
+        return {"ok": True}
+
+    monkeypatch.setattr(config, "_gw_apply", fake_apply)
 
     merged, _ = config.write_document(path, INCOMING, source="test", force=True)
     assert merged is False
-    document = config.load_document(path)
-    assert "openai" not in document["providers"]
+    assert calls[0]["replace"] is True
+    # The patch names only this extension's entries; --replace drops the rest.
+    assert "openai" not in calls[0]["patch"]["providers"]
+
+
+def test_a_gateway_refusal_becomes_a_config_error(monkeypatch, tmp_path: Path) -> None:
+    path = _write(tmp_path, EXISTING)
+    monkeypatch.setattr(config, "_gw_show", lambda p, **_kw: {"document": json.loads(config.strip_jsonc(EXISTING))})
+    monkeypatch.setattr(
+        config,
+        "_gw_apply",
+        lambda patch, p, **_kw: {"ok": False, "errors": ["provider 'x': unknown shim"]},
+    )
+    with pytest.raises(config.ConfigError, match="unknown shim"):
+        config.write_document(path, INCOMING, source="test")
