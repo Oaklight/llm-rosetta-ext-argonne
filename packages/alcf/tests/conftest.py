@@ -56,3 +56,27 @@ def register() -> Iterator[Callable[..., None]]:
 
     yield _register
     restore_registry(saved)
+
+
+@pytest.fixture(autouse=True)
+def _gateway_sees_this_extension(monkeypatch, tmp_path_factory) -> None:
+    """Let the gateway subprocess load this extension's shims.
+
+    The commands now ask ``llm-rosetta gateway config …`` to read and write the
+    config, and the gateway validates a provider against the shim registry.  A
+    test process binds the folder by hand; the subprocess discovers extensions
+    through the ``llm_rosetta_ext`` namespace, so a temporary namespace that
+    symlinks every package of this repository is put on ``PYTHONPATH``.
+    """
+    import os
+
+    namespace = tmp_path_factory.mktemp("ns") / "llm_rosetta_ext"
+    namespace.mkdir()
+    for folder in sorted(_PACKAGES.iterdir()):
+        if folder.is_dir() and (folder / "plugin.yaml").is_file():
+            (namespace / folder.name).symlink_to(folder)
+    existing = os.environ.get("PYTHONPATH", "")
+    monkeypatch.setenv(
+        "PYTHONPATH",
+        f"{namespace.parent}{os.pathsep}{existing}" if existing else str(namespace.parent),
+    )

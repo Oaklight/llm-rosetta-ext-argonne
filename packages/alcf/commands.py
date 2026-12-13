@@ -12,7 +12,6 @@ import argparse
 import asyncio
 import json
 import os
-import re
 import subprocess
 import sys
 import urllib.error
@@ -29,6 +28,7 @@ from llm_rosetta.contracts.auth import (
 
 from . import config as _config
 from .auth import AlcfGlobus
+from .gateway import credential as _gw_credential
 from .model_utils import make_alcf_model_list_transform
 
 #: One entry per cluster.  ``models_path`` is the cluster's catalogue; the
@@ -76,12 +76,8 @@ def provider_name(cluster: str) -> str:
 
 
 def _auth_state_dir(provider: str, document: Mapping[str, Any] | None) -> Path:
-    """Return the record directory the gateway uses for *provider*.
-
-    The gateway resolves ``server.data_dir`` (``<ROOT>/data`` by default) and
-    appends ``shim-auth/<provider>``.  A standalone login must write to the
-    same place, or the gateway would never see the grant.
-    """
+    """Gateway is the sole writer of shim-auth; read location via its resolution."""
+    from llm_rosetta.api import paths as _paths
     base: Path | None = None
     if isinstance(document, Mapping):
         server = document.get("server")
@@ -89,11 +85,15 @@ def _auth_state_dir(provider: str, document: Mapping[str, Any] | None) -> Path:
             value = server.get("data_dir")
             if isinstance(value, str) and value.strip():
                 base = Path(value).expanduser()
-                if not base.is_absolute():
-                    base = _config.default_config_path().parent / base
     if base is None:
-        base = _config.default_config_path().parent / "data"
-    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", provider).lstrip(".") or "provider"
+        try:
+            base = _paths.data()
+        except Exception:
+            base = _config.default_config_path().parent / "data"
+    else:
+        if not base.is_absolute():
+            base = _config.default_config_path().parent / base
+    slug = _paths.slug_of(provider)
     return base / "shim-auth" / slug
 
 
@@ -436,27 +436,27 @@ def _login_parser() -> argparse.ArgumentParser:
 
 
 def _cmd_login(argv: Sequence[str] | None = None) -> int:
-    """Run the Globus sign-in and print a token-free summary."""
+    """Sign in through the gateway, which is the only writer of login state.
+
+    This is a convenience wrapper: the sign-in itself, where the record is
+    stored and how it is refreshed, belongs to
+    ``llm-rosetta gateway credential``.
+    """
     args = _login_parser().parse_args(argv)
     document = _load_config(_config.default_config_path())
     name = _login_provider(args.provider, document)
-    ctx = AuthContext(
-        provider=name,
-        state_dir=str(_auth_state_dir(name, document)),
-    )
-    exchange = AlcfGlobus()
-    try:
-        exchange.login(ctx)
-    except (InteractiveSetupRequired, AuthExchangeError) as exc:
-        print(f"Sign-in failed: {exc}", file=sys.stderr)
+    result = _gw_credential(name, _config.default_config_path())
+    if not result.get("ok"):
+        detail = (result.get("stderr") or result.get("raw") or "").strip()
+        hint = ""
+        if "Unknown provider" in detail:
+            hint = "; run `llm-rosetta alcf init` first"
+        print(f"Sign-in failed: {detail or 'the gateway refused the sign-in'}{hint}", file=sys.stderr)
         return 1
-    summary = exchange.describe(ctx) or {}
-    subject = summary.get("subject") or "(account not reported)"
-    print(f"Signed in as {subject}")
-    expires = summary.get("expires_at")
-    if expires:
-        print(f"Access token expires at {expires}")
     print(f"Provider: {name}")
+    state_dir = result.get("auth_state_dir")
+    if state_dir:
+        print(f"Record stored by the gateway at {state_dir}")
     return 0
 
 
