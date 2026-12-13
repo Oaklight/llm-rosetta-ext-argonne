@@ -71,7 +71,8 @@ def test_main_writes_the_document_and_applies_the_proxy(
 
     assert code == 0
     document = _parse(destination.read_text(encoding="utf-8"))
-    assert "server" not in document, "the gateway owns the listen address"
+    # The gateway owns the listen address: the lane never sets host/port.
+    assert "host" not in document.get("server", {}) and "port" not in document.get("server", {})
     assert document["providers"]["argo-chat"]["api_key"] == "me"
     assert document["providers"]["argo-chat"]["proxy"] == "socks5://127.0.0.1:10801"
     assert document["models"]["argo:gpt-4o"]["providers"][0]["name"] == "argo-chat"
@@ -83,7 +84,7 @@ def test_main_merges_into_an_existing_config(
 ) -> None:
     destination = tmp_path / "config.jsonc"
     destination.write_text(
-        '{"providers": {"other": {"type": "chat_completions", "api_key": "sk-x"}},'
+        '{"providers": {"other": {"type": "chat_completions", "base_url": "https://api.openai.com/v1", "api_key": "sk-x"}},'
         ' "models": {"m": "other"}}',
         encoding="utf-8",
     )
@@ -102,7 +103,7 @@ def test_force_replaces_the_config(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     destination = tmp_path / "config.jsonc"
-    destination.write_text('{"providers": {"other": {"type": "chat_completions"}}}', encoding="utf-8")
+    destination.write_text('{"providers": {"other": {"type": "chat_completions", "base_url": "https://api.openai.com/v1"}}}', encoding="utf-8")
 
     code = init.main(
         ["--no-input", "--user", "me", "--output", str(destination), "--force"]
