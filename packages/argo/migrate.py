@@ -28,14 +28,16 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from collections.abc import Sequence
 from typing import Any, Mapping
 
 from llm_rosetta.contracts.yaml import load as load_yaml
+
+from .gateway import config_apply as _gw_apply
+from .gateway import config_show as _gw_show
 
 #: Where the old proxy looked for its config, in its own order.
 LEGACY_NAMES = (
@@ -238,81 +240,19 @@ def render(
     return "\n".join(header) + "\n" + json.dumps(document, indent=2) + "\n"
 
 
-def write(path: Path, text: str, *, force: bool = False) -> bool:
-    """Write *text* to *path* (mode 0600).
-
-    Returns:
-        ``True`` when the file was written, ``False`` when it already existed
-        and *force* was not set.
-
-    Raises:
-        MigrationError: The parent directory cannot be created or the file
-            cannot be written.
-    """
-    if path.exists() and not force:
-        return False
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-        path.chmod(0o600)
-    except OSError as exc:
-        raise MigrationError(f"cannot write {path}: {exc}") from exc
-    return True
-
-
-def strip_jsonc(text: str) -> str:
-    """Drop comments and trailing commas so *text* parses as JSON."""
-    out: list[str] = []
-    index = 0
-    length = len(text)
-    in_string = False
-    escaped = False
-    while index < length:
-        char = text[index]
-        if in_string:
-            out.append(char)
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-            index += 1
-            continue
-        if char == '"':
-            in_string = True
-            out.append(char)
-            index += 1
-            continue
-        if char == "/" and index + 1 < length and text[index + 1] == "/":
-            while index < length and text[index] not in "\r\n":
-                index += 1
-            continue
-        if char == "/" and index + 1 < length and text[index + 1] == "*":
-            index += 2
-            while index + 1 < length and not (
-                text[index] == "*" and text[index + 1] == "/"
-            ):
-                index += 1
-            index += 2
-            continue
-        out.append(char)
-        index += 1
-    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
-
-
 def load_document(path: Path) -> dict[str, Any]:
-    """Read a gateway JSONC config.
+    """Read the gateway config through the gateway itself.
 
     Raises:
-        MigrationError: The file is not JSONC or is not an object.
+        MigrationError: The gateway is unavailable or refused the read.
     """
     try:
-        document = json.loads(strip_jsonc(path.read_text(encoding="utf-8")))
-    except (OSError, ValueError) as exc:
-        raise MigrationError(f"cannot read {path} as JSONC: {exc}") from exc
+        data = _gw_show(path)
+    except Exception as exc:  # noqa: BLE001 - gateway's own words
+        raise MigrationError(f"cannot read {path} through the gateway: {exc}") from exc
+    document = data.get("document")
     if not isinstance(document, dict):
-        raise MigrationError(f"{path} is not a JSON object")
+        raise MigrationError(f"the gateway returned no config document for {path}")
     return document
 
 
@@ -377,8 +317,37 @@ def write_document(
             be written.
     """
     merged = path.exists() and not force
-    document = merge_document(load_document(path), incoming) if merged else dict(incoming)
-    write(path, render(document, source=source, generator=generator), force=True)
+    existing: dict[str, Any] = {}
+    if merged:
+        existing = load_document(path)
+    elif path.exists():
+        # A forced replace must still name the entries it removes, and a file
+        # the operator could not read is replaced whole rather than refused.
+        try:
+            existing = load_document(path)
+        except MigrationError:
+            existing = {}
+    document = merge_document(existing, incoming) if merged else dict(incoming)
+    # The patch names only this extension's own entries; a forced replace also
+    # names what it removes, since a patch never deletes what it does not
+    # mention.
+    patch = {
+        key: dict(incoming[key])
+        for key in ("providers", "models")
+        if isinstance(incoming.get(key), dict)
+    }
+    # The gateway owns the listen address: an existing server section is kept,
+    # a document without one takes the legacy values.
+    if isinstance(incoming.get("server"), dict) and not existing.get("server"):
+        patch["server"] = dict(incoming["server"])
+    if "extensions" in document:
+        patch["extensions"] = document["extensions"]
+    result = _gw_apply(patch, path, replace=force)
+    if not result.get("ok"):
+        errors = result.get("errors") or [
+            str(result.get("error") or result.get("raw") or "apply failed")
+        ]
+        raise MigrationError("; ".join(errors))
     return merged
 
 
@@ -405,8 +374,6 @@ __all__ = [
     "merge_document",
     "render",
     "start_command",
-    "strip_jsonc",
-    "write",
     "write_document",
 ]
 
@@ -492,5 +459,4 @@ __all__ = [
     "main",
     "render",
     "start_command",
-    "write",
 ]
