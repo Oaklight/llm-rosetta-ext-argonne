@@ -100,7 +100,7 @@ def test_migrate_merges_into_an_existing_config(tmp_path: Path) -> None:
     out.write_text(
         '{\n'
         '  "config_version": 6,\n'
-        '  "providers": {"other": {"type": "chat_completions", "api_key": "sk-x"}},\n'
+        '  "providers": {"other": {"type": "chat_completions", "base_url": "https://api.openai.com/v1", "api_key": "sk-x"}},\n'
         '  "models": {"m": "other"},\n'
         '  "extensions": {"sources": ["argonne"], "install": ["argonne:argo"]},\n'
         '  "server": {"host": "127.0.0.1", "port": 18765}\n'

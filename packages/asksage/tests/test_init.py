@@ -89,7 +89,7 @@ def test_main_merges_into_an_existing_config(
 ) -> None:
     destination = tmp_path / "config.jsonc"
     destination.write_text(
-        '{"providers": {"other": {"type": "chat_completions", "api_key": "sk-x"}},'
+        '{"providers": {"other": {"type": "chat_completions", "base_url": "https://api.openai.com/v1", "api_key": "sk-x"}},'
         ' "models": {"m": "other"}}',
         encoding="utf-8",
     )
@@ -110,7 +110,7 @@ def test_force_replaces_the_config(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     destination = tmp_path / "config.jsonc"
-    destination.write_text('{"providers": {"other": {"type": "chat_completions"}}}', encoding="utf-8")
+    destination.write_text('{"providers": {"other": {"type": "chat_completions", "base_url": "https://api.openai.com/v1"}}}', encoding="utf-8")
 
     code = init.main(
         ["--no-input", "--api-key", "k-1", "--output", str(destination), "--force"]
