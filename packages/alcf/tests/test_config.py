@@ -34,6 +34,18 @@ EXISTING = """\
 }
 """
 
+def _jsonc(text: str) -> dict:
+    """Parse the test's own JSONC fixture (trailing commas and comments)."""
+    import re
+
+    body = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("//")
+    )
+    return json.loads(re.sub(r",(\s*[}\]])", r"\1", body))
+
+
+_EXISTING = _jsonc(EXISTING)
+
 INCOMING = {
     "providers": {"alcf-tara": {"shim": "alcf_tara--chat_completions"}},
     "models": {
@@ -56,7 +68,7 @@ def test_the_gateway_is_the_only_reader(monkeypatch, tmp_path: Path) -> None:
 
     def fake_show(path, **_kw):
         seen["path"] = path
-        return {"document": json.loads(config.strip_jsonc(EXISTING))}
+        return {"document": _EXISTING}
 
     monkeypatch.setattr(config, "_gw_show", fake_show)
     document = config.load_document(tmp_path / "config.jsonc")
@@ -68,7 +80,7 @@ def test_subset_keeps_only_alcf_providers_and_models() -> None:
     # Build the document directly: the test is about the view, not the file.
     import json
 
-    view, foreign, mixed = config.subset(json.loads(config.strip_jsonc(EXISTING)))
+    view, foreign, mixed = config.subset(_EXISTING)
     assert set(view["providers"]) == {"alcf-metis"}
     assert set(view["models"]) == {"only-alcf"}
     assert foreign == ["openai"]
@@ -80,7 +92,7 @@ def test_merge_preserves_other_vendors_and_the_server() -> None:
     import json
 
     merged, skipped = config.merge_document(
-        json.loads(config.strip_jsonc(EXISTING)), INCOMING
+        _EXISTING, INCOMING
     )
 
     assert set(merged["providers"]) == {"alcf-metis", "openai", "alcf-tara"}
@@ -104,7 +116,7 @@ def test_write_document_sends_a_patch_to_the_gateway(monkeypatch, tmp_path: Path
     path = _write(tmp_path, EXISTING)
     patches: list[dict] = []
 
-    monkeypatch.setattr(config, "_gw_show", lambda p, **_kw: {"document": json.loads(config.strip_jsonc(EXISTING))})
+    monkeypatch.setattr(config, "_gw_show", lambda p, **_kw: {"document": _EXISTING})
     monkeypatch.setattr(config, "_gw_apply", lambda patch, p, **_kw: patches.append(patch) or {"ok": True})
 
     merged, skipped = config.write_document(path, INCOMING, source="test")
@@ -134,7 +146,7 @@ def test_a_forced_replace_asks_the_gateway_to_replace(monkeypatch, tmp_path: Pat
 
 def test_a_gateway_refusal_becomes_a_config_error(monkeypatch, tmp_path: Path) -> None:
     path = _write(tmp_path, EXISTING)
-    monkeypatch.setattr(config, "_gw_show", lambda p, **_kw: {"document": json.loads(config.strip_jsonc(EXISTING))})
+    monkeypatch.setattr(config, "_gw_show", lambda p, **_kw: {"document": _EXISTING})
     monkeypatch.setattr(
         config,
         "_gw_apply",

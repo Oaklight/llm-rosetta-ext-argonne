@@ -28,7 +28,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 from collections.abc import Sequence
 from datetime import datetime, timezone
@@ -241,69 +240,6 @@ def render(
     return "\n".join(header) + "\n" + json.dumps(document, indent=2) + "\n"
 
 
-def write(path: Path, text: str, *, force: bool = False) -> bool:
-    """Write *text* to *path* (mode 0600).
-
-    Returns:
-        ``True`` when the file was written, ``False`` when it already existed
-        and *force* was not set.
-
-    Raises:
-        MigrationError: The parent directory cannot be created or the file
-            cannot be written.
-    """
-    if path.exists() and not force:
-        return False
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-        path.chmod(0o600)
-    except OSError as exc:
-        raise MigrationError(f"cannot write {path}: {exc}") from exc
-    return True
-
-
-def strip_jsonc(text: str) -> str:
-    """Drop comments and trailing commas so *text* parses as JSON."""
-    out: list[str] = []
-    index = 0
-    length = len(text)
-    in_string = False
-    escaped = False
-    while index < length:
-        char = text[index]
-        if in_string:
-            out.append(char)
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-            index += 1
-            continue
-        if char == '"':
-            in_string = True
-            out.append(char)
-            index += 1
-            continue
-        if char == "/" and index + 1 < length and text[index + 1] == "/":
-            while index < length and text[index] not in "\r\n":
-                index += 1
-            continue
-        if char == "/" and index + 1 < length and text[index + 1] == "*":
-            index += 2
-            while index + 1 < length and not (
-                text[index] == "*" and text[index + 1] == "/"
-            ):
-                index += 1
-            index += 2
-            continue
-        out.append(char)
-        index += 1
-    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
-
-
 def load_document(path: Path) -> dict[str, Any]:
     """Read the gateway config through the gateway itself.
 
@@ -438,8 +374,6 @@ __all__ = [
     "merge_document",
     "render",
     "start_command",
-    "strip_jsonc",
-    "write",
     "write_document",
 ]
 
@@ -525,5 +459,4 @@ __all__ = [
     "main",
     "render",
     "start_command",
-    "write",
 ]
