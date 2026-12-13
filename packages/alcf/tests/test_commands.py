@@ -165,30 +165,55 @@ def test_config_edit_opens_the_shared_file(
     assert capsys.readouterr().out == ""
 
 
-def test_login_signs_in_the_first_configured_provider(
+def test_login_delegates_to_the_gateway(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
+    """The gateway is the only writer of login state; login is a wrapper."""
     monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
     _existing(tmp_path)
     assert commands.init(["--cluster", "tara"]) == 0
-    exchange = _Exchange()
-    monkeypatch.setattr(commands, "AlcfGlobus", lambda: exchange)
+    seen: list[str] = []
+
+    def fake_credential(provider, config_path=None):
+        seen.append(provider)
+        return {"ok": True, "provider": provider, "auth_state_dir": "/data/shim-auth/x"}
+
+    monkeypatch.setattr(commands, "_gw_credential", fake_credential)
 
     assert commands.login([]) == 0
 
-    assert exchange.contexts[0].provider == "alcf-tara"
+    assert seen == ["alcf-tara"]
     out = capsys.readouterr().out
-    assert "Signed in as acct-1" in out
+    assert "alcf-tara" in out
     assert "access_token" not in out and "refresh_token" not in out
 
 
 def test_login_defaults_to_metis_without_a_config(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
-    exchange = _Exchange()
-    monkeypatch.setattr(commands, "AlcfGlobus", lambda: exchange)
+    seen: list[str] = []
+    monkeypatch.setattr(
+        commands,
+        "_gw_credential",
+        lambda provider, config_path=None: seen.append(provider) or {"ok": True},
+    )
 
     assert commands.login([]) == 0
-    assert exchange.contexts[0].provider == "alcf-metis"
+    assert seen == ["alcf-metis"]
+
+
+def test_login_reports_a_gateway_refusal(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    monkeypatch.setattr(
+        commands,
+        "_gw_credential",
+        lambda provider, config_path=None: {
+            "ok": False,
+            "stderr": "Unknown provider 'alcf-metis'. Configured providers: (none)",
+        },
+    )
+
+    assert commands.login([]) == 1
+    assert "llm-rosetta alcf init" in capsys.readouterr().err
 
 
 def test_models_filters_by_the_cluster_framework(
@@ -243,11 +268,10 @@ def test_an_http_error_carries_the_upstream_explanation(monkeypatch) -> None:
 def test_ctrl_c_is_reported_and_exits_130(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
 
-    class _Interrupted(_Exchange):
-        def login(self, ctx):
-            raise KeyboardInterrupt
+    def _interrupted(provider, config_path=None):
+        raise KeyboardInterrupt
 
-    monkeypatch.setattr(commands, "AlcfGlobus", _Interrupted)
+    monkeypatch.setattr(commands, "_gw_credential", _interrupted)
 
     assert commands.login([]) == 130
     assert "Cancelled." in capsys.readouterr().err

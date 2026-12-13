@@ -30,9 +30,9 @@ import json
 import os
 import re
 import sys
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from collections.abc import Sequence
 from typing import Any, Mapping
 
 from llm_rosetta.contracts.yaml import load as load_yaml

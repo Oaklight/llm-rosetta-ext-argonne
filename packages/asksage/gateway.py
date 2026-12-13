@@ -41,7 +41,9 @@ def config_apply(
     if config_path:
         args += ["--config", str(config_path)]
     try:
-        proc = subprocess.run(args, input=json.dumps(patch), text=True, capture_output=True)
+        proc = subprocess.run(
+            args, input=json.dumps(patch), check=False, text=True, capture_output=True
+        )
     except FileNotFoundError as exc:
         raise RuntimeError("gateway not installed: pip install llm-rosetta-gateway") from exc
     out = proc.stdout or proc.stderr
@@ -51,4 +53,24 @@ def config_apply(
         data = {"ok": False, "raw": out, "stderr": proc.stderr}
     if proc.returncode != 0 and data.get("ok") is not False:
         data["ok"] = False
+    return data
+
+
+def credential(provider: str, config_path: Path | str | None = None) -> dict[str, Any]:
+    """Run the gateway's shim sign-in for *provider* and return its JSON answer."""
+    args = [_bin(), "gateway", "credential", provider, "--json"]
+    if config_path:
+        args += ["--config", str(config_path)]
+    try:
+        proc = subprocess.run(args, check=False, text=True, capture_output=True)
+    except FileNotFoundError as exc:
+        raise RuntimeError("gateway not installed: pip install llm-rosetta-gateway") from exc
+    out = proc.stdout.strip()
+    try:
+        data = json.loads(out) if out.startswith("{") else {"ok": False, "raw": out}
+    except Exception:
+        data = {"ok": False, "raw": out, "stderr": proc.stderr}
+    if proc.returncode != 0:
+        data["ok"] = False
+        data.setdefault("stderr", proc.stderr)
     return data
