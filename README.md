@@ -2,7 +2,7 @@
 
 [llm-rosetta](https://github.com/Oaklight/llm-rosetta) extensions for Argonne National Laboratory services. Each extension is one self-contained folder under `packages/`, with its own name, version and tests.
 
-> Nothing here is published yet: no release has been cut, and core loads this format only on the extensions branch (see `HANDOVER.md`, *Open items*).
+> Extension wheels and their index are published in [GitHub releases](https://github.com/Oaklight/llm-rosetta-ext-argonne/releases). Released llm-rosetta core 0.14.0 supports this extension format.
 
 ## Extensions
 
@@ -19,17 +19,19 @@ Each folder's `README.md` documents its endpoints, credentials and caveats. This
 
 ## Install
 
+Install llm-rosetta and its gateway in a Python 3.10+ environment, then point the extension installer at the Argonne index before installing by ID:
+
 ```bash
+python -m pip install 'llm-rosetta==0.14.0' 'llm-rosetta-gateway==0.14.0'
+export LLM_ROSETTA_EXTENSION_INDEX=https://github.com/Oaklight/llm-rosetta-ext-argonne/releases/latest/download/index.json
+
 llm-rosetta ext install argo          # newest compatible version, by id
-llm-rosetta ext install alcf --version 0.4.0
+llm-rosetta ext install alcf --version 0.6.0
+llm-rosetta ext list                  # check that installed extensions are loaded
 llm-rosetta ext update                # every installed extension
 ```
 
-An id is looked up in this repository's latest release (`index.json`, written by the *Release* workflow: each wheel with its sha256, `Requires-Python` and what it needs from core, plus what a listing shows: name, maturity, tags, shims, logo and the commit it was built from. Every field is generated from `plugin.yaml`, the vendor `provider.yaml`, the wheel and git; nothing in the index is written by hand). The index lives at `https://github.com/Oaklight/llm-rosetta-ext-argonne/releases/latest/download/index.json`; give it to the installer with `--index` or `$LLM_ROSETTA_EXTENSION_INDEX`:
-
-```bash
-export LLM_ROSETTA_EXTENSION_INDEX=https://github.com/Oaklight/llm-rosetta-ext-argonne/releases/latest/download/index.json
-```
+An ID is looked up in the release `index.json`, written by the *Release* workflow. The index records each wheel's SHA-256, Python and core requirements, and listing metadata generated from the extension and git. Set `$LLM_ROSETTA_EXTENSION_INDEX` as above or pass `--index URL_OR_FILE` to the installer. For reproducible installs, use a [tagged release](https://github.com/Oaklight/llm-rosetta-ext-argonne/releases) index instead of `latest`.
 
 A single wheel installs without the index (`llm-rosetta ext install <wheel-or-url> [--sha256 <digest>]`), and the standard-library installer needs no pip, so it works in the Nuitka binary. The repository is published at `https://github.com/Oaklight/llm-rosetta-ext-argonne`.
 
