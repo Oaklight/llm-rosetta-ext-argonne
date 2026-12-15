@@ -4,18 +4,13 @@ on:
   push:
     branches: [main]
 
-# llm-rosetta 0.14.0 is not on PyPI yet: install the development pair from
-# TestPyPI. When 0.14.0 ships, drop the pre-release flag and the extra index.
+# llm-rosetta 0.14.x / 0.15.x is not on PyPI yet: install the development pair
+# from TestPyPI. When that pair ships on PyPI, drop the pre-release test index
+# and install from PyPI.
 env:
-  CORE_SPEC: "llm-rosetta>=0.14.0.dev45"
   CORE_INDEX: "https://test.pypi.org/simple/"
-  # Temporary until the next core release reaches TestPyPI: the extensions now
-  # ask the gateway for its state (`gateway config show/apply --json`,
-  # `gateway credential --json`), which only exists on this branch. Drop the
-  # variable and the "Install core and gateway from the branch" steps when that
-  # release ships. The branch is fetched as a tarball: a git clone would try to
-  # fetch the repository's SSH submodule, which a runner has no key for.
-  CORE_TARBALL: "https://github.com/Oaklight/llm-rosetta/archive/refs/heads/feat/ext-gw-config-apply.tar.gz"
+  CORE_VERSION: "0.14.1.dev1"
+  GATEWAY_VERSION: "0.15.0.dev1"
 
 jobs:
   layout:
@@ -39,11 +34,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install core and gateway from the branch
+      - name: Install core and gateway from TestPyPI
         run: |
-          curl -fsSL "$CORE_TARBALL" -o /tmp/core.tar.gz
-          mkdir -p /tmp/core && tar -xzf /tmp/core.tar.gz -C /tmp/core --strip-components=1
-          python -m pip install /tmp/core/packages/llm-rosetta /tmp/core/packages/llm-rosetta-gateway pytest pyyaml
+          python -m pip install \
+            --index-url "$CORE_INDEX" --extra-index-url https://pypi.org/simple/ \
+            "llm-rosetta==$CORE_VERSION" "llm-rosetta-gateway==$GATEWAY_VERSION" \
+            pytest pyyaml
       - name: Check every folder and every wheel
         run: |
           for folder in packages/*/; do llm-rosetta ext check "$folder" --no-build; done
@@ -62,10 +58,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install core from the branch
+      - name: Install core from TestPyPI
         run: |
-          curl -fsSL "$CORE_TARBALL" -o /tmp/core.tar.gz
-          mkdir -p /tmp/core && tar -xzf /tmp/core.tar.gz -C /tmp/core --strip-components=1
-          python -m pip install /tmp/core/packages/llm-rosetta
+          python -m pip install \
+            --index-url "$CORE_INDEX" --extra-index-url https://pypi.org/simple/ \
+            "llm-rosetta==$CORE_VERSION"
       - name: The index builds and the installer reads it
         run: python scripts/build_index.py --relative --out dist
