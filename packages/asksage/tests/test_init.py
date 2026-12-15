@@ -89,7 +89,8 @@ def test_main_merges_into_an_existing_config(
 ) -> None:
     destination = tmp_path / "config.jsonc"
     destination.write_text(
-        '{"providers": {"other": {"type": "chat_completions", "base_url": "https://api.openai.com/v1", "api_key": "sk-x"}},'
+        '{"config_version": 6,'
+        ' "providers": {"other": {"type": "chat_completions", "base_url": "https://api.openai.com/v1", "api_key": "sk-x"}},'
         ' "models": {"m": "other"}}',
         encoding="utf-8",
     )
