@@ -27,6 +27,7 @@ def _existing(tmp_path: Path) -> Path:
     path = tmp_path / "config.jsonc"
     path.write_text(
         "{\n"
+        '  "config_version": 6,\n'
         '  "providers": {"openai": {"shim": "chat_completions",'
         ' "base_url": "https://api.openai.com/v1", "api_key": "sk-x"}},\n'
         '  "models": {"m": "openai"},\n'
