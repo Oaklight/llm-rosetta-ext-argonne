@@ -57,9 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="account key; repeat for several keys (weights are all 1)",
     )
     parser.add_argument("--base-url", help="AskSage server base URL")
-    parser.add_argument(
-        "--email", help="account email the AskSage API key belongs to"
-    )
+    parser.add_argument("--email", help="account email the AskSage API key belongs to")
     parser.add_argument("--timeout", type=float, help="upstream timeout in seconds")
     parser.add_argument(
         "--models",
@@ -75,16 +73,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output",
         "-o",
-        help=f"where to write (default: {migrate.default_config_path()})",
+        help="where to write (default: <ROOT>/config.jsonc)",
     )
     parser.add_argument(
         "--force",
         action="store_true",
         help="replace an existing config instead of merging into it",
     )
-    parser.add_argument(
-        "--no-probe", action="store_true", help=argparse.SUPPRESS
-    )
+    parser.add_argument("--no-probe", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--no-input",
         action="store_true",
@@ -178,10 +174,12 @@ def main(argv: Sequence[str] | None = None, *, ask: Ask | None = None) -> int:
         server.pop("host", None)
         server.pop("port", None)
 
-    destination = (
-        Path(args.output).expanduser() if args.output else migrate.default_config_path()
-    )
     try:
+        destination = (
+            Path(args.output).expanduser()
+            if args.output
+            else migrate.default_config_path()
+        )
         merged = migrate.write_document(destination, document, force=args.force)
     except (migrate.MigrationError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)

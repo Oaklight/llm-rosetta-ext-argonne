@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from llm_rosetta_ext.asksage import config
+from llm_rosetta_ext.asksage import config, gateway, migrate
 
 SHARED = """\
 // a gateway config with more than one vendor
@@ -31,6 +31,49 @@ SHARED = """\
     "mixed": {"providers": [{"name": "asksage"}, {"name": "openai"}]},
     "only-openai": {"provider": "openai"},
   },
+}
+"""
+
+ROUTED = """\
+{
+  "config_version": 6,
+  "providers": {
+    "asksage": {
+      "shim": "asksage--chat_completions",
+      "base_url": "https://api.asksage.anl.gov/server/openai/v1",
+      "api_key": "k-test"
+    },
+    "openai": {
+      "shim": "chat_completions",
+      "base_url": "https://api.openai.com/v1",
+      "api_key": "sk-test"
+    }
+  },
+  "models": {
+    "only-asksage": "asksage",
+    "owned-lane": {
+      "providers": [{"name": "asksage", "upstream_model": "up-a"}]
+    },
+    "routed-owned": {"routing": {"rules": [{"use": "asksage"}]}},
+    "mixed": {
+      "providers": [{"name": "asksage"}, {"name": "openai"}]
+    },
+    "mixed-lane": {
+      "providers": [
+        {"name": "asksage", "upstream_model": "up-a"},
+        {"name": "openai", "upstream_model": "up-b"}
+      ]
+    },
+    "bare-mixed": {"providers": ["asksage", "openai"]},
+    "routed-mixed": {
+      "routing": {"rules": [{"use": "asksage"}, {"use": "openai"}]}
+    },
+    "paused-foreign": {
+      "providers": [{"name": "asksage"}],
+      "routing": {"rules": [{"pause": "openai"}]}
+    },
+    "only-openai": {"provider": "openai"}
+  }
 }
 """
 
@@ -73,6 +116,71 @@ def test_show_prints_only_the_asksage_part(
     assert "upstream_timeout" in out, "the lane timeout is ours to show"
 
 
+def test_show_uses_gateway_references_for_lanes_and_routing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write(tmp_path, ROUTED)
+
+    assert config.main([str(path), "--show"]) == 0
+
+    out = capsys.readouterr().out
+    assert "only-asksage" in out
+    assert "owned-lane" in out and "up-a" in out, "an owned lane stays visible"
+    assert "routed-owned" in out, "a model owned through routing.rules stays visible"
+    for hidden in (
+        "mixed-lane",
+        "bare-mixed",
+        "routed-mixed",
+        "paused-foreign",
+        "only-openai",
+    ):
+        assert hidden not in out
+    assert "// asksage view: 1 provider(s), 3 model(s)" in out
+    assert "// 1 other provider(s) are not shown" in out
+    assert "// 5 model(s) mixing AskSage and other providers are not shown" in out
+
+
+def test_subset_uses_the_gateway_references_block(tmp_path: Path) -> None:
+    shown = gateway.config_show(_write(tmp_path, ROUTED))
+    view, foreign, mixed = config.subset(shown["document"], shown["references"])
+    assert set(view["providers"]) == {"asksage"}
+    assert set(view["models"]) == {"only-asksage", "owned-lane", "routed-owned"}
+    assert view["models"]["owned-lane"]["providers"][0]["upstream_model"] == "up-a"
+    assert foreign == ["openai"]
+    assert mixed == 5
+
+
+def test_subset_accepts_the_full_show_payload(tmp_path: Path) -> None:
+    shown = gateway.config_show(_write(tmp_path, ROUTED))
+    view, foreign, mixed = config.subset(shown)
+    assert set(view["models"]) == {"only-asksage", "owned-lane", "routed-owned"}
+    assert foreign == ["openai"]
+    assert mixed == 5
+
+
+def test_subset_requires_gateway_references() -> None:
+    document = json.loads(DEDICATED)
+    with pytest.raises(ValueError, match="references"):
+        config.subset(document)
+
+
+def test_show_reports_a_gateway_without_references(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write(tmp_path, DEDICATED)
+    monkeypatch.setattr(
+        migrate,
+        "_gw_show",
+        lambda _path: {"document": json.loads(DEDICATED)},
+    )
+
+    assert config.main([str(path), "--show"]) == 2
+
+    err = capsys.readouterr().err
+    assert "no config references" in err
+    assert "0.15.0.dev2" in err
+
+
 def test_edit_opens_the_shared_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -101,22 +209,26 @@ def test_jsonc_comments_are_read(tmp_path: Path) -> None:
     assert set(document["providers"]) == {"asksage", "openai"}
 
 
-def test_subset_counts_mixed_models() -> None:
-    document = json.loads(DEDICATED)
-    view, foreign, mixed = config.subset(document)
+def test_subset_counts_mixed_models(tmp_path: Path) -> None:
+    shown = gateway.config_show(_write(tmp_path, DEDICATED))
+    view, foreign, mixed = config.subset(shown["document"], shown["references"])
     assert set(view["providers"]) == {"asksage"}
     assert foreign == []
     assert mixed == 0
 
 
 def test_the_fixtures_are_current_gateway_configs(tmp_path: Path) -> None:
-    from llm_rosetta_ext.asksage import gateway
-
     for text in (SHARED, DEDICATED):
         path = _write(tmp_path, text)
         shown = gateway.config_show(path)
         assert shown["migration_pending"] is False
         assert shown["document"]["config_version"] == 6
+        assert set(shown["references"]) == {
+            "model_to_providers",
+            "provider_to_models",
+            "model_lanes",
+            "routing_rules",
+        }
 
 
 def test_unreadable_config_surfaces_the_gateways_error(
@@ -130,3 +242,66 @@ def test_unreadable_config_surfaces_the_gateways_error(
     assert err.startswith("error:")
     assert "cannot read the config" in err
     assert "as JSONC" not in err
+
+
+def test_missing_gateway_default_path_is_a_clean_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_BIN", str(tmp_path / "no-such-llm-rosetta"))
+
+    assert config.main(["--path"]) == 2
+
+    err = capsys.readouterr().err
+    assert err.startswith("error:")
+    assert "gateway not installed" in err
+    assert "Traceback" not in err
+
+
+def test_missing_gateway_on_an_explicit_config_is_a_clean_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write(tmp_path, DEDICATED)
+    monkeypatch.setenv("LLM_ROSETTA_BIN", str(tmp_path / "no-such-llm-rosetta"))
+
+    assert config.main([str(path), "--show"]) == 2
+
+    err = capsys.readouterr().err
+    assert err.startswith("error:")
+    assert "gateway not installed" in err
+    assert "Traceback" not in err
+
+
+def test_config_default_path_follows_gateway_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    path = _write(tmp_path, DEDICATED)
+
+    assert config.main(["--path"]) == 0
+
+    assert capsys.readouterr().out.strip() == str(path)
+
+
+def test_production_modules_import_only_stdlib_and_contracts() -> None:
+    import ast
+    import sys
+
+    root = Path(__file__).resolve().parents[1]
+    for path in sorted(root.rglob("*.py")):
+        if "tests" in path.relative_to(root).parts:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    continue
+                modules = [node.module or ""]
+            else:
+                continue
+            for module in modules:
+                top = module.split(".")[0]
+                assert top in sys.stdlib_module_names or module.startswith(
+                    "llm_rosetta.contracts"
+                ), f"{path} imports {module}"

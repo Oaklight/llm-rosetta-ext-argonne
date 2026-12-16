@@ -98,6 +98,30 @@ def config_show(
     return data
 
 
+def paths() -> dict[str, Any]:
+    """Read the gateway's resolved layout through ``gateway paths``.
+
+    The gateway owns the ROOT and every directory under it, so an extension
+    asks for them instead of repeating the platform table.
+
+    Returns:
+        The gateway's JSON object; ``paths.config`` is the config file and
+        ``paths.root`` the ROOT it lives under.
+
+    Raises:
+        GatewayError: The CLI is unavailable or refused the request.
+    """
+    proc = _run([_bin(), "gateway", "paths", "--json"])
+    if proc.returncode != 0:
+        data = _payload(proc.stderr) or _payload(proc.stdout)
+        raise GatewayError(_error_text(data, proc))
+    data = _payload(proc.stdout)
+    if data is None:
+        message = proc.stdout.strip() or "(empty)"
+        raise GatewayError(f"gateway paths printed no JSON object: {message}")
+    return data
+
+
 def config_apply(
     patch: dict[str, Any],
     config_path: Path | str | None,
