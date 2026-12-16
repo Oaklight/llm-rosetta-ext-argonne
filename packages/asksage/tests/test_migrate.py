@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from llm_rosetta_ext.asksage import commands, config, migrate
+from llm_rosetta_ext.asksage import commands, config, gateway, migrate
 
 
 def _legacy(tmp_path: Path, lines: list[str]) -> Path:
@@ -47,6 +47,7 @@ def test_migrate_writes_one_provider_per_key_and_the_extension_install(
     assert migrate.main([str(legacy), "--output", str(out), "--no-probe"]) == 0
 
     document = _document(out)
+    assert document["config_version"] == 6
     assert document["extensions"] == {
         "sources": ["argonne"],
         "install": ["argonne:asksage"],
@@ -87,11 +88,14 @@ def test_migrate_reports_an_unreadable_config_without_force(
 
     assert migrate.main([str(legacy), "--output", str(out), "--no-probe"]) == 2
     assert out.read_text(encoding="utf-8") == "operator's file"
-    assert "cannot read" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "cannot read the config" in err
+    assert '"code": "unreadable"' not in err
 
     assert (
         migrate.main([str(legacy), "--output", str(out), "--force", "--no-probe"]) == 0
     )
+    assert capsys.readouterr().err == "", "a forced replace prints no stray error"
 
 
 def test_migrate_merges_into_an_existing_config(tmp_path: Path) -> None:
@@ -174,3 +178,125 @@ def test_the_default_config_lives_at_the_root(tmp_path, monkeypatch):
 
     monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
     assert default_config_path() == tmp_path / "config.jsonc"
+
+
+def test_migrate_twice_on_its_own_output_succeeds(tmp_path: Path) -> None:
+    legacy = _legacy(
+        tmp_path, ["host: 127.0.0.1", "port: 50733", "api_key: k-1"]
+    )
+    out = tmp_path / "config.jsonc"
+
+    assert migrate.main([str(legacy), "--output", str(out), "--no-probe"]) == 0
+    assert migrate.main([str(legacy), "--output", str(out), "--no-probe"]) == 0
+
+    document = _document(out)
+    assert document["config_version"] == 6
+    shown = gateway.config_show(out)
+    assert shown["migration_pending"] is False
+    assert shown["document"]["config_version"] == 6
+
+
+def test_force_replace_uses_the_mapped_server(tmp_path: Path) -> None:
+    legacy = _legacy(
+        tmp_path,
+        [
+            "host: 0.0.0.0",
+            "port: 52000",
+            "timeout_seconds: 45",
+            "api_key: k-1",
+        ],
+    )
+    out = tmp_path / "config.jsonc"
+    out.write_text(
+        json.dumps(
+            {
+                "config_version": 6,
+                "providers": {
+                    "other": {
+                        "shim": "chat_completions",
+                        "base_url": "https://api.openai.com/v1",
+                    }
+                },
+                "models": {},
+                "server": {
+                    "host": "127.0.0.1",
+                    "port": 18765,
+                    "upstream_timeout": 9.0,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert (
+        migrate.main([str(legacy), "--output", str(out), "--force", "--no-probe"]) == 0
+    )
+
+    document = _document(out)
+    assert document["server"] == {
+        "host": "0.0.0.0",
+        "port": 52000,
+        "upstream_timeout": 45.0,
+    }
+    assert "other" not in document["providers"]
+    assert document["config_version"] == 6
+
+
+def test_merge_refuses_a_config_behind_the_current_schema(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    legacy = _legacy(tmp_path, ["api_key: k-1"])
+    out = tmp_path / "config.jsonc"
+    out.write_text('{"providers": {}, "models": {}}', encoding="utf-8")
+
+    assert migrate.main([str(legacy), "--output", str(out), "--no-probe"]) == 2
+
+    err = capsys.readouterr().err
+    assert err.startswith("error:")
+    assert "Traceback" not in err
+    assert out.read_text(encoding="utf-8") == '{"providers": {}, "models": {}}'
+
+
+def test_missing_gateway_is_a_clean_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    legacy = _legacy(tmp_path, ["api_key: k-1"])
+    out = tmp_path / "config.jsonc"
+    monkeypatch.setenv("LLM_ROSETTA_BIN", str(tmp_path / "no-such-llm-rosetta"))
+
+    assert migrate.main([str(legacy), "--output", str(out), "--no-probe"]) == 2
+
+    err = capsys.readouterr().err
+    assert "gateway not installed" in err
+    assert "Traceback" not in err
+    assert not out.exists()
+
+
+def test_missing_gateway_on_merge_is_a_clean_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    legacy = _legacy(tmp_path, ["api_key: k-1"])
+    out = tmp_path / "config.jsonc"
+    out.write_text(
+        '{"config_version": 6, "providers": {}, "models": {}}', encoding="utf-8"
+    )
+    monkeypatch.setenv("LLM_ROSETTA_BIN", str(tmp_path / "no-such-llm-rosetta"))
+
+    assert migrate.main([str(legacy), "--output", str(out), "--no-probe"]) == 2
+
+    err = capsys.readouterr().err
+    assert "gateway not installed" in err
+    assert "Traceback" not in err
+
+
+def test_gateway_validation_error_is_a_clean_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    legacy = _legacy(tmp_path, ["port: 70000", "api_key: k-1"])
+    out = tmp_path / "config.jsonc"
+
+    assert migrate.main([str(legacy), "--output", str(out), "--no-probe"]) == 2
+
+    err = capsys.readouterr().err
+    assert "server.port must be between 1 and 65535" in err
+    assert "Traceback" not in err

@@ -12,10 +12,18 @@ from llm_rosetta_ext.asksage import config
 SHARED = """\
 // a gateway config with more than one vendor
 {
-  "config_version": 1,
+  "config_version": 6,
   "providers": {
-    "asksage": {"shim": "asksage--chat_completions", "api_key": "k-test"},
-    "openai": {"shim": "chat_completions", "api_key": "sk-test"},
+    "asksage": {
+      "shim": "asksage--chat_completions",
+      "base_url": "https://api.asksage.anl.gov/server/openai/v1",
+      "api_key": "k-test"
+    },
+    "openai": {
+      "shim": "chat_completions",
+      "base_url": "https://api.openai.com/v1",
+      "api_key": "sk-test"
+    },
   },
   "server": {"host": "0.0.0.0", "port": 50733, "upstream_timeout": 30.0},
   "models": {
@@ -28,8 +36,13 @@ SHARED = """\
 
 DEDICATED = """\
 {
-  "config_version": 1,
-  "providers": {"asksage": {"shim": "asksage--chat_completions"}},
+  "config_version": 6,
+  "providers": {
+    "asksage": {
+      "shim": "asksage--chat_completions",
+      "base_url": "https://api.asksage.anl.gov/server/openai/v1"
+    }
+  },
   "models": {"m": "asksage"}
 }
 """
@@ -94,3 +107,26 @@ def test_subset_counts_mixed_models() -> None:
     assert set(view["providers"]) == {"asksage"}
     assert foreign == []
     assert mixed == 0
+
+
+def test_the_fixtures_are_current_gateway_configs(tmp_path: Path) -> None:
+    from llm_rosetta_ext.asksage import gateway
+
+    for text in (SHARED, DEDICATED):
+        path = _write(tmp_path, text)
+        shown = gateway.config_show(path)
+        assert shown["migration_pending"] is False
+        assert shown["document"]["config_version"] == 6
+
+
+def test_unreadable_config_surfaces_the_gateways_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write(tmp_path, "operator's file")
+
+    assert config.main([str(path), "--show"]) == 2
+
+    err = capsys.readouterr().err
+    assert err.startswith("error:")
+    assert "cannot read the config" in err
+    assert "as JSONC" not in err

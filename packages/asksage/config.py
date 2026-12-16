@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -59,7 +60,7 @@ def _path(args: argparse.Namespace) -> Path:
     )
 
 
-# The JSONC reader is shared with ``migrate``: there is one config file.
+# The gateway config reader is shared with ``migrate``: there is one config file.
 load_document = _migrate.load_document
 
 
@@ -155,7 +156,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         document = load_document(path)
     except (OSError, ValueError) as exc:
-        print(f"cannot read {path} as JSONC: {exc}")
+        print(f"error: {exc}", file=sys.stderr)
         return 2
 
     view, foreign, mixed = subset(document)

@@ -1,20 +1,83 @@
 """Call gateway's machine-readable config channel (ext → gateway subprocess)."""
+
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
 
+_INSTALL_HINT = "gateway not installed: pip install llm-rosetta-gateway"
+
+
+class GatewayError(RuntimeError):
+    """The gateway CLI is unavailable or refused a request."""
+
 
 def _bin() -> str:
     """The dispatcher to call; ``LLM_ROSETTA_BIN`` overrides it (tests, dev)."""
-    import os
-
     return os.environ.get("LLM_ROSETTA_BIN") or "llm-rosetta"
 
 
-def config_show(config_path: Path | str | None, *, as_json: bool = True, filter_prefix: str | None = None) -> dict[str, Any]:
+def _run(
+    args: list[str], *, stdin: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            args,
+            input=stdin,
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+    except FileNotFoundError as exc:
+        raise GatewayError(_INSTALL_HINT) from exc
+    except OSError as exc:
+        raise GatewayError(f"cannot run the gateway CLI: {exc}") from exc
+
+
+def _payload(text: str) -> dict[str, Any] | None:
+    """Parse a JSON object from command output, or ``None``."""
+    stripped = text.strip()
+    if not stripped.startswith("{"):
+        return None
+    try:
+        data = json.loads(stripped)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _error_text(
+    data: dict[str, Any] | None, proc: subprocess.CompletedProcess[str]
+) -> str:
+    """Return the gateway's own complaint from its JSON envelope or output."""
+    if data is not None:
+        errors = data.get("errors")
+        if isinstance(errors, list) and errors:
+            return "; ".join(str(item) for item in errors)
+        for key in ("error", "message"):
+            value = data.get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+    for text in (proc.stderr, proc.stdout):
+        if text.strip():
+            return text.strip()
+    return f"gateway exited with status {proc.returncode}"
+
+
+def config_show(
+    config_path: Path | str | None,
+    *,
+    as_json: bool = True,
+    filter_prefix: str | None = None,
+) -> dict[str, Any]:
+    """Read the config through ``gateway config show``.
+
+    Raises:
+        GatewayError: The CLI is unavailable or the gateway refused the read.
+    """
     args = [_bin(), "gateway", "config", "show"]
     if config_path:
         args += ["--config", str(config_path)]
@@ -22,11 +85,17 @@ def config_show(config_path: Path | str | None, *, as_json: bool = True, filter_
         args += ["--json"]
     if filter_prefix:
         args += ["--filter", filter_prefix]
-    try:
-        out = subprocess.check_output(args, text=True)
-    except FileNotFoundError as exc:
-        raise RuntimeError("gateway not installed: pip install llm-rosetta-gateway") from exc
-    return json.loads(out) if as_json else {"raw": out}
+    proc = _run(args)
+    if proc.returncode != 0:
+        data = _payload(proc.stderr) or _payload(proc.stdout)
+        raise GatewayError(_error_text(data, proc))
+    if not as_json:
+        return {"raw": proc.stdout}
+    data = _payload(proc.stdout)
+    if data is None:
+        message = proc.stdout.strip() or "(empty)"
+        raise GatewayError(f"gateway config show printed no JSON object: {message}")
+    return data
 
 
 def config_apply(
@@ -35,42 +104,24 @@ def config_apply(
     *,
     replace: bool = False,
 ) -> dict[str, Any]:
+    """Send *patch* through ``gateway config apply`` and return its answer.
+
+    Raises:
+        GatewayError: The CLI is unavailable.
+    """
     args = [_bin(), "gateway", "config", "apply", "--json"]
     if replace:
         args.append("--replace")
     if config_path:
         args += ["--config", str(config_path)]
-    try:
-        proc = subprocess.run(
-            args, input=json.dumps(patch), check=False, text=True, capture_output=True
-        )
-    except FileNotFoundError as exc:
-        raise RuntimeError("gateway not installed: pip install llm-rosetta-gateway") from exc
-    out = proc.stdout or proc.stderr
-    try:
-        data = json.loads(out) if out.strip().startswith("{") else {"ok": False, "raw": out}
-    except Exception:
-        data = {"ok": False, "raw": out, "stderr": proc.stderr}
+    proc = _run(args, stdin=json.dumps(patch))
+    data = _payload(proc.stdout)
+    if data is None:
+        data = _payload(proc.stderr)
+    if data is None:
+        data = {"ok": False, "raw": (proc.stderr or proc.stdout).strip()}
     if proc.returncode != 0 and data.get("ok") is not False:
         data["ok"] = False
-    return data
-
-
-def credential(provider: str, config_path: Path | str | None = None) -> dict[str, Any]:
-    """Run the gateway's shim sign-in for *provider* and return its JSON answer."""
-    args = [_bin(), "gateway", "credential", provider, "--json"]
-    if config_path:
-        args += ["--config", str(config_path)]
-    try:
-        proc = subprocess.run(args, check=False, text=True, capture_output=True)
-    except FileNotFoundError as exc:
-        raise RuntimeError("gateway not installed: pip install llm-rosetta-gateway") from exc
-    out = proc.stdout.strip()
-    try:
-        data = json.loads(out) if out.startswith("{") else {"ok": False, "raw": out}
-    except Exception:
-        data = {"ok": False, "raw": out, "stderr": proc.stderr}
-    if proc.returncode != 0:
-        data["ok"] = False
-        data.setdefault("stderr", proc.stderr)
+    if not data.get("ok") and not data.get("errors") and not data.get("error"):
+        data["error"] = _error_text(None, proc)
     return data
