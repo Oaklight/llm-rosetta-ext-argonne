@@ -251,6 +251,34 @@ def test_merge_uses_gateway_references_to_keep_a_routed_model() -> None:
     assert merged["models"]["m"]["routing"]["rules"] == [{"use": "openai"}]
 
 
+def test_merge_requires_references_to_protect_an_existing_model() -> None:
+    """A missing references block must not look like an unowned model."""
+    existing = {
+        "providers": {
+            "alcf-metis": {"shim": "alcf_metis--chat_completions"},
+            "openai": {"shim": "chat_completions"},
+        },
+        "models": {"m": "openai"},
+    }
+    incoming = {
+        "providers": {"alcf-tara": {"shim": "alcf_tara--chat_completions"}},
+        "models": {"m": {"providers": [{"name": "alcf-tara"}]}},
+    }
+    for show in (
+        existing,
+        {"document": existing},
+        {"document": existing, "references": {}},
+    ):
+        with pytest.raises(config.ConfigError, match="model_to_providers"):
+            config.merge_document(show, incoming)
+
+    merged, skipped = config.merge_document(
+        existing, incoming, {"model_to_providers": {"m": ["openai"]}}
+    )
+    assert skipped == ["m"]
+    assert merged["models"]["m"] == "openai"
+
+
 def test_a_provider_name_owned_by_another_vendor_is_refused() -> None:
     existing = {"providers": {"alcf-metis": {"shim": "chat_completions"}}}
     incoming = {"providers": {"alcf-metis": {"shim": "alcf_metis--chat_completions"}}}
@@ -391,7 +419,7 @@ def test_a_real_gateway_apply_keeps_a_skipped_model_and_merges(
     monkeypatch, tmp_path: Path
 ) -> None:
     """The patch/merge contract holds against the pinned gateway subprocess."""
-    from llm_rosetta_ext.alcf import gateway
+    from llm_rosetta_ext.alcf import commands, gateway
 
     monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
     path = _write(tmp_path, EXISTING)
@@ -407,3 +435,6 @@ def test_a_real_gateway_apply_keeps_a_skipped_model_and_merges(
     assert "new" in shown["document"]["models"]
     assert "alcf-tara" in shown["document"]["providers"]
     assert "openai" in shown["document"]["providers"]
+    state_dir = shown["provider_state"]["alcf-metis"]["auth_state_dir"]
+    assert Path(state_dir) == tmp_path / "data" / "shim-auth" / "alcf-metis"
+    assert commands._auth_context("alcf-metis", shown).state_dir == state_dir

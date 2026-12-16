@@ -163,11 +163,11 @@ def merge_document(
         belong to another vendor.
 
     Raises:
-        ConfigError: A provider name collides with another vendor's entry or a
-            section has the wrong shape.
+        ConfigError: A provider name collides with another vendor's entry, a
+            section has the wrong shape, or an existing model would be
+            overwritten without the gateway's ``model_to_providers`` mapping.
     """
     existing_document, references = _show_parts(existing, references)
-    model_to_providers = _model_references(references) if references else {}
     document = dict(existing_document)
     old_providers = document.get("providers")
     if old_providers is None:
@@ -195,9 +195,12 @@ def merge_document(
     owned_names = {name for name, entry in providers.items() if owned(entry)}
     models = dict(old_models)
     skipped: list[str] = []
+    model_to_providers: Mapping[str, list[str]] | None = None
     for name, value in (incoming.get("models") or {}).items():
         current = models.get(name)
         if current is not None:
+            if model_to_providers is None:
+                model_to_providers = _model_references(references)
             referenced = model_to_providers.get(name) or []
             if referenced and not all(ref in owned_names for ref in referenced):
                 skipped.append(name)

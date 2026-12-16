@@ -201,6 +201,22 @@ def test_config_shows_only_the_alcf_part(tmp_path: Path, monkeypatch, capsys) ->
     assert "1 other provider(s) are not shown" in out
 
 
+def test_config_reports_a_show_without_references(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    path = _existing(tmp_path)
+    monkeypatch.setattr(
+        commands._config,
+        "load_show",
+        lambda p: {"document": {"providers": {}, "models": {}}},
+    )
+
+    assert commands.config([str(path)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "model_to_providers" in captured.err
+
+
 def test_auth_context_reads_the_gateway_provider_state() -> None:
     show = {
         "provider_state": {
