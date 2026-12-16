@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from llm_rosetta_ext.argo import init
+from llm_rosetta_ext.argo import gateway, init
 
 
 def _parse(text: str) -> dict:
@@ -72,10 +72,13 @@ def test_main_writes_the_document_and_applies_the_proxy(
     assert code == 0
     document = _parse(destination.read_text(encoding="utf-8"))
     # The gateway owns the listen address: the lane never sets host/port.
-    assert "host" not in document.get("server", {}) and "port" not in document.get("server", {})
+    assert "host" not in document.get("server", {}) and "port" not in document.get(
+        "server", {}
+    )
     assert document["providers"]["argo-chat"]["api_key"] == "me"
     assert document["providers"]["argo-chat"]["proxy"] == "socks5://127.0.0.1:10801"
     assert document["models"]["argo:gpt-4o"]["providers"][0]["name"] == "argo-chat"
+    assert document["config_version"] == 6
     assert "gateway serve" in capsys.readouterr().out
 
 
@@ -104,7 +107,11 @@ def test_force_replaces_the_config(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     destination = tmp_path / "config.jsonc"
-    destination.write_text('{"providers": {"other": {"type": "chat_completions", "base_url": "https://api.openai.com/v1"}}}', encoding="utf-8")
+    destination.write_text(
+        '{"config_version": 6, "providers": {"other": '
+        '{"type": "chat_completions", "base_url": "https://api.openai.com/v1"}}}',
+        encoding="utf-8",
+    )
 
     code = init.main(
         ["--no-input", "--user", "me", "--output", str(destination), "--force"]
@@ -115,6 +122,61 @@ def test_force_replaces_the_config(
     assert "other" not in document["providers"]
     assert "argo-chat" in document["providers"]
     assert "(merged)" not in capsys.readouterr().out
+
+
+def test_main_runs_twice_on_its_own_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    destination = tmp_path / "argo.jsonc"
+    args = [
+        "--no-input",
+        "--user",
+        "me",
+        "--model",
+        "argo:gpt-4o",
+        "--output",
+        str(destination),
+    ]
+
+    assert init.main(args) == 0
+    assert init.main(args) == 0
+    assert "(merged)" in capsys.readouterr().out
+
+    state = gateway.config_show(destination)
+    assert state["migration_pending"] is False
+    assert state["document"]["config_version"] == 6
+
+
+def test_main_reports_a_missing_gateway_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_BIN", str(tmp_path / "no-such-llm-rosetta"))
+    destination = tmp_path / "argo.jsonc"
+
+    code = init.main(["--no-input", "--user", "me", "--output", str(destination)])
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ")
+    assert "gateway not installed" in err
+    assert not destination.exists()
+
+
+def test_main_reports_a_gateway_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LC_ALL", "C")
+    destination = tmp_path / "config.jsonc"
+    original = json.dumps({"config_version": 1, "providers": {}, "models": {}})
+    destination.write_text(original, encoding="utf-8")
+
+    code = init.main(["--no-input", "--user", "me", "--output", str(destination)])
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ")
+    assert "behind the current config structure" in err
+    assert destination.read_text(encoding="utf-8") == original
 
 
 class _Tty:

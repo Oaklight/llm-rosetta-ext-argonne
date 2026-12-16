@@ -61,6 +61,12 @@ LANES = (
 EMBEDDINGS = ("argo-embeddings", "argo--embeddings", "/v1")
 #: The extension index and the selectors the gateway installs on start.
 EXTENSIONS = {"sources": ["argonne"], "install": ["argonne:argo"]}
+#: The gateway config schema this extension writes.  The gateway accepts older
+#: versions by migrating them, but a file stamped with an old version would be
+#: read as migration-pending and the next ``gateway config apply`` would refuse
+#: it; a new document must therefore carry the current version (the pinned
+#: gateway's ``CURRENT_VERSION``).
+CONFIG_VERSION = 6
 
 
 class MigrationError(ValueError):
@@ -181,7 +187,7 @@ def build_document(legacy: Mapping[str, Any]) -> dict[str, Any]:
             "base_url": base + suffix,
         }
     providers[EMBEDDINGS[0]] = {
-        "embeddings_shim": EMBEDDINGS[1],
+        "embeddings": {"shim": EMBEDDINGS[1]},
         "api_key": user,
         "base_url": base + EMBEDDINGS[2],
     }
@@ -204,7 +210,7 @@ def build_document(legacy: Mapping[str, Any]) -> dict[str, Any]:
         }
 
     return {
-        "config_version": 1,
+        "config_version": CONFIG_VERSION,
         "extensions": EXTENSIONS,
         "providers": providers,
         "models": models,
@@ -336,13 +342,24 @@ def write_document(
         for key in ("providers", "models")
         if isinstance(incoming.get(key), dict)
     }
-    # The gateway owns the listen address: an existing server section is kept,
-    # a document without one takes the legacy values.
-    if isinstance(incoming.get("server"), dict) and not existing.get("server"):
+    # A new or replaced document must declare the current schema version, or
+    # the gateway reads it as migration-pending and refuses the next write.  A
+    # merge keeps the version the existing file already declares.
+    if not merged:
+        patch["config_version"] = CONFIG_VERSION
+    # The gateway owns the listen address on a merge: an existing server
+    # section is kept, and a document without one takes the legacy values.  A
+    # forced replace starts from an empty skeleton, so it must carry them too.
+    if isinstance(incoming.get("server"), dict) and (
+        force or not existing.get("server")
+    ):
         patch["server"] = dict(incoming["server"])
     if "extensions" in document:
         patch["extensions"] = document["extensions"]
-    result = _gw_apply(patch, path, replace=force)
+    try:
+        result = _gw_apply(patch, path, replace=force)
+    except Exception as exc:  # noqa: BLE001 - gateway's own words
+        raise MigrationError(f"cannot write {path} through the gateway: {exc}") from exc
     if not result.get("ok"):
         errors = result.get("errors") or [
             str(result.get("error") or result.get("raw") or "apply failed")
