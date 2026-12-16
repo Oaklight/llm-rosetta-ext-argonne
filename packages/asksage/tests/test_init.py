@@ -73,6 +73,7 @@ def test_main_writes_the_document(
 
     assert code == 0
     document = _parse(destination.read_text(encoding="utf-8"))
+    assert document["config_version"] == 6
     assert "host" not in document["server"] and "port" not in document["server"]
     assert document["server"]["upstream_timeout"] == 30.0
     assert len(document["providers"]) == 1
@@ -111,16 +112,33 @@ def test_force_replaces_the_config(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     destination = tmp_path / "config.jsonc"
-    destination.write_text('{"providers": {"other": {"type": "chat_completions", "base_url": "https://api.openai.com/v1"}}}', encoding="utf-8")
+    destination.write_text(
+        '{"config_version": 6,'
+        ' "providers": {"other": {"type": "chat_completions", "base_url": "https://api.openai.com/v1"}},'
+        ' "models": {},'
+        ' "server": {"host": "127.0.0.1", "port": 18765, "upstream_timeout": 9.0}}',
+        encoding="utf-8",
+    )
 
     code = init.main(
-        ["--no-input", "--api-key", "k-1", "--output", str(destination), "--force"]
+        [
+            "--no-input",
+            "--api-key",
+            "k-1",
+            "--timeout",
+            "7",
+            "--output",
+            str(destination),
+            "--force",
+        ]
     )
 
     assert code == 0
     document = _parse(destination.read_text(encoding="utf-8"))
     assert "other" not in document["providers"]
     assert "asksage" in document["providers"]
+    assert document["server"] == {"upstream_timeout": 7.0}
+    assert document["config_version"] == 6
     assert "(merged)" not in capsys.readouterr().out
 
 
@@ -173,3 +191,70 @@ def test_init_writes_no_models_by_default(
     assert code == 0
     document = _parse(destination.read_text(encoding="utf-8"))
     assert document["models"] == {}
+
+
+def test_init_twice_on_its_own_output_succeeds(tmp_path: Path) -> None:
+    from llm_rosetta_ext.asksage import gateway
+
+    destination = tmp_path / "config.jsonc"
+    argv = ["--no-input", "--api-key", "k-1", "--output", str(destination)]
+
+    assert init.main(argv) == 0
+    assert init.main(argv) == 0
+
+    document = _parse(destination.read_text(encoding="utf-8"))
+    assert document["config_version"] == 6
+    shown = gateway.config_show(destination)
+    assert shown["migration_pending"] is False
+    assert shown["document"]["config_version"] == 6
+
+
+def test_missing_gateway_is_a_clean_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    destination = tmp_path / "config.jsonc"
+    monkeypatch.setenv("LLM_ROSETTA_BIN", str(tmp_path / "no-such-llm-rosetta"))
+
+    code = init.main(
+        ["--no-input", "--api-key", "k-1", "--output", str(destination)]
+    )
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "gateway not installed" in err
+    assert "Traceback" not in err
+    assert not destination.exists()
+
+
+def test_merge_refuses_a_config_behind_the_current_schema(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    destination = tmp_path / "config.jsonc"
+    destination.write_text('{"providers": {}, "models": {}}', encoding="utf-8")
+
+    code = init.main(
+        ["--no-input", "--api-key", "k-1", "--output", str(destination)]
+    )
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error:")
+    assert "Traceback" not in err
+    assert destination.read_text(encoding="utf-8") == '{"providers": {}, "models": {}}'
+
+
+def test_invalid_existing_config_is_a_clean_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    destination = tmp_path / "config.jsonc"
+    destination.write_text("operator's file", encoding="utf-8")
+
+    code = init.main(
+        ["--no-input", "--api-key", "k-1", "--output", str(destination)]
+    )
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "cannot read the config" in err
+    assert "Traceback" not in err
+    assert destination.read_text(encoding="utf-8") == "operator's file"

@@ -62,6 +62,10 @@ LEGACY_NAMES = (
 )
 #: Network budget for the one model probe.
 PROBE_TIMEOUT = 5.0
+#: Gateway config schema version written on create or replace.  A fresh
+#: ``gateway config apply`` omits the key, which makes the next load treat the
+#: document as behind the current schema; ``gateway init`` writes this version.
+CONFIG_VERSION = 6
 
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]+")
 
@@ -309,7 +313,7 @@ def build_document(
             entry["auth_fields"] = {"email": email}
         providers[name] = entry
     return {
-        "config_version": 1,
+        "config_version": CONFIG_VERSION,
         "extensions": EXTENSIONS,
         "providers": providers,
         "models": _models(model_ids, names, [key.weight for key in keys]),
@@ -405,8 +409,6 @@ def write_document(
     path: Path,
     incoming: Mapping[str, Any],
     *,
-    source: str,
-    generator: str = "llm-rosetta asksage migrate",
     force: bool = False,
 ) -> bool:
     """Write *incoming*, merging into an existing config unless *force*.
@@ -423,29 +425,35 @@ def write_document(
     existing: dict[str, Any] = {}
     if merged:
         existing = load_document(path)
-    elif path.exists():
-        # A forced replace must still name the entries it removes, and a file
-        # the operator could not read is replaced whole rather than refused.
-        try:
-            existing = load_document(path)
-        except MigrationError:
-            existing = {}
-    document = merge_document(existing, incoming) if merged else dict(incoming)
-    # The patch names only this extension's own entries; a forced replace also
-    # names what it removes, since a patch never deletes what it does not
-    # mention.
-    patch = {
+        document = merge_document(existing, incoming)
+    else:
+        # A replaced document starts from an empty scaffold and does not need
+        # the old file, so an unreadable file is replaced whole.
+        document = dict(incoming)
+    # The patch names only this extension's own entries; a replace also names
+    # the entries the new document keeps, since --replace starts empty.
+    patch: dict[str, Any] = {
         key: dict(incoming[key])
         for key in ("providers", "models")
         if isinstance(incoming.get(key), dict)
     }
-    # The gateway owns the listen address: an existing server section is kept,
-    # a document without one takes the legacy values.
-    if isinstance(incoming.get("server"), dict) and not existing.get("server"):
-        patch["server"] = dict(incoming["server"])
+    version = document.get("config_version")
+    patch["config_version"] = (
+        version
+        if isinstance(version, int) and not isinstance(version, bool)
+        else CONFIG_VERSION
+    )
+    server = incoming.get("server")
+    if isinstance(server, dict) and (not merged or not existing.get("server")):
+        # A merge keeps the gateway's own listen address; a document without
+        # one, or a replace, takes the values this command built.
+        patch["server"] = dict(server)
     if "extensions" in document:
         patch["extensions"] = document["extensions"]
-    result = _gw_apply(patch, path, replace=force)
+    try:
+        result = _gw_apply(patch, path, replace=force)
+    except (RuntimeError, OSError) as exc:
+        raise MigrationError(f"cannot write {path} through the gateway: {exc}") from exc
     if not result.get("ok"):
         errors = result.get("errors") or [
             str(result.get("error") or result.get("raw") or "apply failed")
@@ -535,9 +543,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.print:
             print(render(document, source=str(legacy_path)), end="")
             return 0
-        merged = write_document(
-            destination, document, source=str(legacy_path), force=args.force
-        )
+        merged = write_document(destination, document, force=args.force)
     except MigrationError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

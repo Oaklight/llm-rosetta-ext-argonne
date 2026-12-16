@@ -181,13 +181,11 @@ def main(argv: Sequence[str] | None = None, *, ask: Ask | None = None) -> int:
     destination = (
         Path(args.output).expanduser() if args.output else migrate.default_config_path()
     )
-    merged = migrate.write_document(
-        destination,
-        document,
-        source="user answers",
-        generator="llm-rosetta asksage init",
-        force=args.force,
-    )
+    try:
+        merged = migrate.write_document(destination, document, force=args.force)
+    except (migrate.MigrationError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
     print(f"wrote {destination}" + (" (merged)" if merged else ""))
     print("start it with:")
