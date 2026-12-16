@@ -39,6 +39,7 @@ import hashlib
 import json
 import os
 import secrets
+import sys
 import tempfile
 import time
 import urllib.error
@@ -432,7 +433,7 @@ def _read_record(ctx: AuthContext) -> dict[str, Any]:
     if not candidates:
         raise InteractiveSetupRequired(
             "no ALCF sign-in for this provider yet; start one from the admin "
-            "panel (Sign in) or run `llm-rosetta credential login`"
+            "panel (Sign in) or run `llm-rosetta alcf login`"
         )
     path = candidates[0]
     try:
@@ -679,6 +680,9 @@ def complete_login(ctx: AuthContext, callback_url: str) -> dict[str, Any]:
 def login(ctx: AuthContext) -> dict[str, Any]:
     """Run the sign-in on this machine: print the URL, read the code back.
 
+    The prompt goes to stderr so a machine caller that asks the gateway for
+    ``--json`` output still finds only one JSON object on stdout.
+
     The flow the CLI drives.  It returns the record itself — the caller is
     about to hand it to the gateway, and the record *is* the credential — and
     a copy stays on this machine so the same provider works here too.
@@ -688,13 +692,15 @@ def login(ctx: AuthContext) -> dict[str, Any]:
         "Open this URL in any browser, sign in with your ALCF account, and "
         "paste the code it shows back here:\n\n"
         f"  {started['authorization_url']}\n",
+        file=sys.stderr,
         flush=True,
     )
-    try:
-        code = input("Authorization code: ")
-    except EOFError as exc:
-        raise AuthExchangeError("no authorization code was entered") from exc
-    summary = complete_login(ctx, code)
+    sys.stderr.write("Authorization code: ")
+    sys.stderr.flush()
+    line = sys.stdin.readline()
+    if line == "":
+        raise AuthExchangeError("no authorization code was entered")
+    summary = complete_login(ctx, line.rstrip("\r\n"))
     return {**summary, **_read_record(ctx)}
 
 
@@ -786,7 +792,7 @@ class AlcfGlobus(BaseAuthExchange):
         """Adopt a record produced on another machine.
 
         Accepts both shapes the flow can produce: this module's flat record
-        (what ``llm-rosetta credential login`` prints) and a Globus
+        (what ``llm-rosetta gateway credential --json`` prints) and a Globus
         ``tokens.json`` document copied from a machine that signed in with the
         vendor's own tooling.  A record without a refresh token is refused:
         it would work until the access token expired and then strand the

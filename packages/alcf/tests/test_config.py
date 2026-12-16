@@ -22,7 +22,11 @@ EXISTING = """\
   "config_version": 6,
   "providers": {
     "alcf-metis": {"shim": "alcf_metis--chat_completions"},
-    "openai": {"shim": "chat_completions", "api_key": "sk-test"},
+    "openai": {
+      "shim": "chat_completions",
+      "base_url": "https://api.openai.com/v1",
+      "api_key": "sk-test",
+    },
   },
   "models": {
     "only-alcf": {"providers": [{"name": "alcf-metis"}]},
@@ -53,7 +57,6 @@ INCOMING = {
         "only-openai": {"providers": [{"name": "alcf-tara"}]},
     },
     "extensions": {"sources": ["argonne"], "install": ["argonne:alcf"]},
-    "config_version": 1,
 }
 
 
@@ -117,14 +120,50 @@ def test_write_document_sends_a_patch_to_the_gateway(monkeypatch, tmp_path: Path
     patches: list[dict] = []
 
     monkeypatch.setattr(config, "_gw_show", lambda p, **_kw: {"document": _EXISTING})
-    monkeypatch.setattr(config, "_gw_apply", lambda patch, p, **_kw: patches.append(patch) or {"ok": True})
+    monkeypatch.setattr(config, "_gw_version", lambda: 6)
+    monkeypatch.setattr(
+        config,
+        "_gw_apply",
+        lambda patch, p, **_kw: patches.append(patch) or {"ok": True},
+    )
 
     merged, skipped = config.write_document(path, INCOMING, source="test")
     assert merged is True
     assert skipped == ["only-openai"]
-    assert patches[0]["providers"]["alcf-tara"]["shim"] == "alcf_tara--chat_completions"
+    patch = patches[0]
+    assert patch["providers"]["alcf-tara"]["shim"] == "alcf_tara--chat_completions"
     # Another vendor's entry survives: the patch simply does not name it.
-    assert "openai" not in patches[0]["providers"]
+    assert "openai" not in patch["providers"]
+    assert "only-openai" not in patch["models"]
+    assert "new" in patch["models"]
+    assert patch["config_version"] == 6
+
+
+def test_a_fresh_config_asks_the_gateway_for_its_config_version(
+    monkeypatch, tmp_path: Path
+) -> None:
+    path = tmp_path / "config.jsonc"
+    patches: list[dict] = []
+    monkeypatch.setattr(
+        config,
+        "_gw_show",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            AssertionError("a fresh write must not read the config")
+        ),
+    )
+    monkeypatch.setattr(config, "_gw_version", lambda: 6)
+    monkeypatch.setattr(
+        config,
+        "_gw_apply",
+        lambda patch, p, **_kw: patches.append(patch) or {"ok": True},
+    )
+
+    merged, skipped = config.write_document(path, INCOMING, source="test")
+
+    assert merged is False
+    assert skipped == []
+    assert patches[0]["config_version"] == 6
+    assert patches[0]["providers"]["alcf-tara"]["shim"] == "alcf_tara--chat_completions"
 
 
 def test_a_forced_replace_asks_the_gateway_to_replace(monkeypatch, tmp_path: Path) -> None:
@@ -135,6 +174,14 @@ def test_a_forced_replace_asks_the_gateway_to_replace(monkeypatch, tmp_path: Pat
         calls.append({"patch": patch, **kw})
         return {"ok": True}
 
+    monkeypatch.setattr(
+        config,
+        "_gw_show",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            AssertionError("--force must not read the existing config")
+        ),
+    )
+    monkeypatch.setattr(config, "_gw_version", lambda: 6)
     monkeypatch.setattr(config, "_gw_apply", fake_apply)
 
     merged, _ = config.write_document(path, INCOMING, source="test", force=True)
@@ -142,11 +189,31 @@ def test_a_forced_replace_asks_the_gateway_to_replace(monkeypatch, tmp_path: Pat
     assert calls[0]["replace"] is True
     # The patch names only this extension's entries; --replace drops the rest.
     assert "openai" not in calls[0]["patch"]["providers"]
+    assert calls[0]["patch"]["config_version"] == 6
+
+
+def test_force_replaces_an_unreadable_existing_config(monkeypatch, tmp_path: Path) -> None:
+    path = _write(tmp_path, "not json {")
+    monkeypatch.setattr(
+        config,
+        "_gw_show",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            AssertionError("--force must not read the existing config")
+        ),
+    )
+    monkeypatch.setattr(config, "_gw_version", lambda: 6)
+    monkeypatch.setattr(config, "_gw_apply", lambda patch, p, **_kw: {"ok": True})
+
+    merged, skipped = config.write_document(path, INCOMING, source="test", force=True)
+
+    assert merged is False
+    assert skipped == []
 
 
 def test_a_gateway_refusal_becomes_a_config_error(monkeypatch, tmp_path: Path) -> None:
     path = _write(tmp_path, EXISTING)
     monkeypatch.setattr(config, "_gw_show", lambda p, **_kw: {"document": _EXISTING})
+    monkeypatch.setattr(config, "_gw_version", lambda: 6)
     monkeypatch.setattr(
         config,
         "_gw_apply",
@@ -154,3 +221,46 @@ def test_a_gateway_refusal_becomes_a_config_error(monkeypatch, tmp_path: Path) -
     )
     with pytest.raises(config.ConfigError, match="unknown shim"):
         config.write_document(path, INCOMING, source="test")
+
+
+def test_gateway_failures_become_config_errors(monkeypatch, tmp_path: Path) -> None:
+    path = _write(tmp_path, EXISTING)
+
+    def missing(*_args, **_kwargs):
+        raise RuntimeError("gateway not installed")
+
+    monkeypatch.setattr(config, "_gw_show", missing)
+    with pytest.raises(config.ConfigError, match="gateway not installed"):
+        config.load_document(path)
+
+    monkeypatch.setattr(config, "_gw_show", lambda p, **_kw: {"document": _EXISTING})
+    monkeypatch.setattr(config, "_gw_apply", missing)
+    with pytest.raises(config.ConfigError, match="gateway not installed"):
+        config.write_document(path, INCOMING, source="test")
+
+    monkeypatch.setattr(config, "_gw_version", missing)
+    with pytest.raises(config.ConfigError, match="config version"):
+        config.write_document(tmp_path / "new.jsonc", INCOMING, source="test")
+
+
+def test_a_real_gateway_apply_keeps_a_skipped_model_and_merges(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The patch/merge contract holds against the pinned gateway subprocess."""
+    from llm_rosetta_ext.alcf import gateway
+
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    path = _write(tmp_path, EXISTING)
+
+    merged, skipped = config.write_document(path, INCOMING, source="test")
+
+    assert merged is True
+    assert skipped == ["only-openai"]
+    shown = gateway.config_show(path)
+    assert shown["migration_pending"] is False
+    document = shown["document"]
+    assert document["config_version"] == 6
+    assert document["models"]["only-openai"] == "openai"
+    assert "new" in document["models"]
+    assert "alcf-tara" in document["providers"]
+    assert "openai" in document["providers"]

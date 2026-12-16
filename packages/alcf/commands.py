@@ -12,6 +12,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -76,8 +77,12 @@ def provider_name(cluster: str) -> str:
 
 
 def _auth_state_dir(provider: str, document: Mapping[str, Any] | None) -> Path:
-    """Gateway is the sole writer of shim-auth; read location via its resolution."""
-    from llm_rosetta.api import paths as _paths
+    """Return the record directory the gateway uses for *provider*.
+
+    The gateway resolves ``server.data_dir`` (``<ROOT>/data`` by default) and
+    appends ``shim-auth/<slug>``.  This mirrors that without importing the
+    gateway or core's private path module.
+    """
     base: Path | None = None
     if isinstance(document, Mapping):
         server = document.get("server")
@@ -86,14 +91,10 @@ def _auth_state_dir(provider: str, document: Mapping[str, Any] | None) -> Path:
             if isinstance(value, str) and value.strip():
                 base = Path(value).expanduser()
     if base is None:
-        try:
-            base = _paths.data()
-        except Exception:
-            base = _config.default_config_path().parent / "data"
-    else:
-        if not base.is_absolute():
-            base = _config.default_config_path().parent / base
-    slug = _paths.slug_of(provider)
+        base = _config.default_config_path().parent / "data"
+    elif not base.is_absolute():
+        base = _config.default_config_path().parent / base
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", provider).lstrip(".") or "provider"
     return base / "shim-auth" / slug
 
 
@@ -154,7 +155,6 @@ def _build_document(
         for model, names in lanes.items()
     }
     return {
-        "config_version": 1,
         "extensions": EXTENSIONS,
         "providers": providers,
         "models": models,
@@ -284,9 +284,10 @@ def _cmd_init(argv: Sequence[str] | None = None) -> int:
         if args.output
         else _config.default_config_path()
     )
-    document = _load_config(destination)
     incoming = _build_document(clusters, assigned)
     try:
+        # With --force the old document is replaced, so it need not be readable.
+        document = {} if args.force else _load_config(destination)
         merged, skipped = _config.write_document(
             destination,
             incoming,
@@ -294,7 +295,7 @@ def _cmd_init(argv: Sequence[str] | None = None) -> int:
             generator="llm-rosetta alcf init",
             force=args.force,
         )
-    except _config.ConfigError as exc:
+    except (_config.ConfigError, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
@@ -379,7 +380,7 @@ def _cmd_config(argv: Sequence[str] | None = None) -> int:
     try:
         document = _config.load_document(path)
     except _config.ConfigError as exc:
-        print(f"cannot read {path} as JSONC: {exc}")
+        print(f"cannot read {path}: {exc}")
         return 2
 
     view, foreign, mixed = _config.subset(document)
@@ -443,20 +444,31 @@ def _cmd_login(argv: Sequence[str] | None = None) -> int:
     ``llm-rosetta gateway credential``.
     """
     args = _login_parser().parse_args(argv)
-    document = _load_config(_config.default_config_path())
-    name = _login_provider(args.provider, document)
-    result = _gw_credential(name, _config.default_config_path())
+    path = _config.default_config_path()
+    if not path.is_file():
+        print(
+            f"Sign-in failed: no config at {path}; run `llm-rosetta alcf init` first",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        document = _load_config(path)
+        name = _login_provider(args.provider, document)
+        result = _gw_credential(name, path)
+    except (_config.ConfigError, RuntimeError) as exc:
+        print(f"Sign-in failed: {exc}", file=sys.stderr)
+        return 1
     if not result.get("ok"):
-        detail = (result.get("stderr") or result.get("raw") or "").strip()
+        detail = str(result.get("error") or result.get("stderr") or "").strip()
         hint = ""
         if "Unknown provider" in detail:
             hint = "; run `llm-rosetta alcf init` first"
-        print(f"Sign-in failed: {detail or 'the gateway refused the sign-in'}{hint}", file=sys.stderr)
+        print(
+            f"Sign-in failed: {detail or 'the gateway refused the sign-in'}{hint}",
+            file=sys.stderr,
+        )
         return 1
     print(f"Provider: {name}")
-    state_dir = result.get("auth_state_dir")
-    if state_dir:
-        print(f"Record stored by the gateway at {state_dir}")
     return 0
 
 
@@ -486,7 +498,11 @@ def _models_parser() -> argparse.ArgumentParser:
 def _cmd_models(argv: Sequence[str] | None = None) -> int:
     """List the models each selected cluster serves."""
     args = _models_parser().parse_args(argv)
-    document = _load_config(_config.default_config_path())
+    try:
+        document = _load_config(_config.default_config_path())
+    except (_config.ConfigError, RuntimeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     configured = _configured_providers(document)
     clusters = list(dict.fromkeys(args.cluster)) if args.cluster else list(ORDER)
 

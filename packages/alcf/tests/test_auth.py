@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import stat
 import sys
@@ -208,6 +209,38 @@ def test_begin_login_returns_a_url_and_hides_the_verifier(alcf, tmp_path):
     assert set(started) == {"authorization_url", "expires_at"}
     pending = json.loads(alcf._pending_path(ctx).read_text())
     assert "verifier" in pending
+
+
+def test_login_prompts_on_stderr_and_reads_the_code(
+    alcf, tmp_path, monkeypatch, capsys
+):
+    ctx = _ctx(tmp_path)
+    monkeypatch.setattr(
+        alcf,
+        "begin_login",
+        lambda _ctx: {
+            "authorization_url": "https://auth.example/authorize?x=1",
+            "expires_at": 1,
+        },
+    )
+    seen: dict[str, str] = {}
+
+    def _complete(_ctx, code):
+        seen["code"] = code
+        return {"subject": "acct-1"}
+
+    monkeypatch.setattr(alcf, "complete_login", _complete)
+    monkeypatch.setattr(alcf, "_read_record", lambda _ctx: {"access_token": "secret"})
+    monkeypatch.setattr(sys, "stdin", io.StringIO("the-code\n"))
+
+    result = alcf.login(ctx)
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "https://auth.example/authorize?x=1" in captured.err
+    assert "Authorization code:" in captured.err
+    assert seen["code"] == "the-code"
+    assert result["subject"] == "acct-1"
 
 
 def test_complete_login_exchanges_the_code_with_the_stored_verifier(
