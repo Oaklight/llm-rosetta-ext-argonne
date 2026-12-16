@@ -40,6 +40,14 @@ def _prompt(prompt: str, default: str | None) -> str:
         print("A value is required.")
 
 
+def _default_config_help() -> str:
+    """The default output path for ``--help``, without failing when absent."""
+    try:
+        return str(migrate.default_config_path())
+    except migrate.MigrationError:
+        return "<ROOT>/config.jsonc"
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Return the ``llm-rosetta argo init`` parser."""
     parser = argparse.ArgumentParser(
@@ -65,7 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output",
         "-o",
-        help=f"where to write (default: {migrate.default_config_path()})",
+        help=f"where to write (default: {_default_config_help()})",
     )
     parser.add_argument(
         "--force",
@@ -152,10 +160,12 @@ def main(
         for provider in document["providers"].values():
             provider["proxy"] = proxy
 
-    destination = (
-        Path(args.output).expanduser() if args.output else migrate.default_config_path()
-    )
     try:
+        destination = (
+            Path(args.output).expanduser()
+            if args.output
+            else migrate.default_config_path()
+        )
         merged = migrate.write_document(
             destination,
             document,
