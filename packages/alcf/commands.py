@@ -377,7 +377,11 @@ def _cmd_config(argv: Sequence[str] | None = None) -> int:
         print(f"cannot read {path}: {exc}")
         return 2
 
-    view, foreign, mixed = _config.subset(show)
+    try:
+        view, foreign, mixed = _config.subset(show)
+    except _config.ConfigError as exc:
+        print(f"cannot show {path}: {exc}", file=sys.stderr)
+        return 2
 
     if args.edit:
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
