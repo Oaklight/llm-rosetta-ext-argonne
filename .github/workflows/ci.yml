@@ -9,8 +9,8 @@ on:
 # and install from PyPI.
 env:
   CORE_INDEX: "https://test.pypi.org/simple/"
-  CORE_VERSION: "0.14.1.dev1"
-  GATEWAY_VERSION: "0.15.0.dev1"
+  CORE_VERSION: "0.14.1.dev2"
+  GATEWAY_VERSION: "0.15.0.dev2"
 
 jobs:
   layout:
