@@ -12,7 +12,7 @@ Rules for coding agents working in this repository.
 
 - An extension imports only the standard library and `llm_rosetta.contracts.*`. Never `llm_rosetta_gateway`, never a private core name, never another extension.
 - No third-party dependencies. The gateway may run where pip is absent, so an extension must work from a plain unzip.
-- The id is the vendor key and the import name: lowercase letters, digits and underscores (`kilo_free`, not `kilo-free`). A shim name is `<id>`, `<id>--<name>` or `<id>_<lane>--<name>` (`alcf_sophia--chat_completions` under `alcf`). It must not equal a core built-in shim name; ids are unique across extension repositories.
+- The id is the vendor key and the import name: lowercase letters, digits and underscores, starting with a letter (`kilo_free`, not `kilo-free`). A shim name is `<id>`, `<id>--<name>` or `<id>_<lane>--<name>` (`alcf_sophia--chat_completions` under `alcf`). It must not equal a core built-in shim name; ids are unique across extension repositories.
 
 ## Manifest
 
@@ -29,12 +29,12 @@ llm-rosetta ext new <id> --dest packages
 #          --verb <VERB>       (commands kind; repeat; -> llm-rosetta <id> <VERB>)
 ```
 
-`ext new` writes the skeleton from the same templates `ext check` enforces: `plugin.yaml`, `pyproject.toml`, `__init__.py`, `provider.yaml`, a lane under `llm/<format>/`, `tests/` and `README.md`. It prints the next step (`llm-rosetta ext check packages/<id>`).
+`ext new` writes the skeleton from the same templates `ext check` enforces: `plugin.yaml`, `pyproject.toml`, `__init__.py`, `tests/` and `README.md`, plus the files for each `--provides` kind. For `shims` it writes a vendor `provider.yaml` and one leaf at `llm/provider.yaml` (`format:` is declared inside the file; a `<format>/` folder appears only when a second lane of that model type is added, and other model types use their own directory such as `embeddings/`). For `transports` it writes `transport/`; for `commands` it writes `commands.py`. It prints the next step (`llm-rosetta ext check packages/<id>`).
 
 Then:
 
-1. Edit `plugin.yaml` (`summary`, `maturity`, `requires`, `tags`, `provides`) and `pyproject.toml` (description; keep the `llm_rosetta_ext.<id>` package-dir and entry point, `requires-python = ">=3.10"`).
-2. Write the `provider.yaml` lanes; declare every credential the user must supply.
+1. Edit `plugin.yaml` (`summary`, `maturity`, `requires`, `tags`, `provides`) and `pyproject.toml` (description; keep the `llm_rosetta_ext.<id>` package-dir and entry point, `requires-python = ">=3.10"`). Add `__version__ = "0.1.0"` to `__init__.py`: the scaffold leaves it out, and `scripts/check_layout.py` requires the versions to agree.
+2. Edit the `provider.yaml` lanes (for the `shims` kind); declare every credential the user must supply.
 3. Import only stdlib and `llm_rosetta.contracts.*`.
 4. Add tests; run `python scripts/check_layout.py`, `llm-rosetta ext check packages/<id>` and the package's tests.
 5. Run `python scripts/gen_readme_table.py` to regenerate the README extension table (CI fails on a stale one); do not hand-edit the table.
@@ -42,9 +42,9 @@ Then:
 ## Versioning and releases
 
 - Each extension is versioned independently; there is no repository-wide version.
-- The version lives in `plugin.yaml`, `pyproject.toml` and, when present, `__init__.py` (`__version__`). All of them must agree.
+- The version lives in `plugin.yaml`, `pyproject.toml` and `__init__.py` (`__version__`). All three must agree; `scripts/check_layout.py` enforces it.
 - Do not bump the version in a feature or fix pull request. Versions are bumped only at release time, in one `chore: bump ...` commit, and only for the extensions whose folders changed since the previous release tag.
-- The *Release* workflow (manual, tag `rYYYY.MM.DD[-N]`) rebuilds every wheel from a clean copy and merges the previous release's `index.json`; an extension whose version did not change keeps its previous index entry.
+- The *Release* workflow (manual, tag `rYYYY.MM.DD[-N]`) rebuilds every wheel from a clean copy and merges the previous release's `index.json`: entries for versions published in earlier releases stay, while the entry for the version built in this run is replaced by the newly built wheel (same version, new URL and sha256).
 - Maturity is per extension and independent of the version: `experimental` → `beta` (tests plus one dated live verification) → `stable`.
 
 ## Rules that cost us before
