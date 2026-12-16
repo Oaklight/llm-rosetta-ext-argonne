@@ -34,7 +34,7 @@ shim ships one form of its credential exchange.
 The first sign-in is interactive and happens once per provider:
 
 ```bash
-llm-rosetta credential login --provider "<the provider's name>"
+llm-rosetta alcf login --provider "<the provider's name>"
 ```
 
 That prints a Globus URL and takes the code the page shows; from then on the
@@ -100,9 +100,12 @@ llm-rosetta discovers the extension through the `llm_rosetta.extensions` entry p
 
 - Python >= 3.10
 - `llm-rosetta >= 0.14.0.dev40`
+- `llm-rosetta-gateway >= 0.15.0.dev1`: the `alcf init`, `alcf config` and `alcf login` commands use its `gateway config` and `gateway credential` verbs
 - No credential in the environment: the shipped exchange reads and renews the Globus grant in `~/.globus`, or the record under the gateway's data directory
 
 ## Tests
+
+The tests invoke the gateway CLI, so install `llm-rosetta-gateway >= 0.15.0.dev1` and keep `llm-rosetta` on `PATH`.
 
 ```bash
 python -m pytest packages/alcf/tests

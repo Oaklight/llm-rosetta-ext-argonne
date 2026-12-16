@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .gateway import config_apply as _gw_apply
+from .gateway import config_schema_version as _gw_version
 from .gateway import config_show as _gw_show
 
 #: Every provider this extension owns declares a shim with this prefix.
@@ -76,7 +77,7 @@ def load_document(path: Path) -> dict[str, Any]:
         data = _gw_show(path)
     except Exception as exc:  # noqa: BLE001 - gateway's own words
         raise ConfigError(f"cannot read {path} through the gateway: {exc}") from exc
-    document = data.get("document")
+    document = data.get("document") if isinstance(data, dict) else None
     if not isinstance(document, dict):
         raise ConfigError(f"the gateway did not return a config document for {path}")
     return document
@@ -238,7 +239,9 @@ def write_document(
     With *force* the ALCF entries replace the extension's own ones outright;
     otherwise the merge rules of :func:`merge_document` decide what may be
     written, and the patch that follows is sent to
-    ``gateway config apply --json``.
+    ``gateway config apply --json``.  The patch carries the gateway's current
+    ``config_version`` when creating or replacing a file and preserves the
+    existing document's version when merging.
 
     Returns:
         ``(merged, skipped_models)``: whether an existing document was merged
@@ -250,27 +253,47 @@ def write_document(
     """
     merged = path.exists() and not force
     skipped: list[str] = []
-    existing: dict[str, Any] = {}
-    if path.exists():
-        existing = load_document(path)
+    patch_version: Any = None
     if merged:
+        existing = load_document(path)
         document, skipped = merge_document(existing, incoming)
+        patch_version = existing.get("config_version")
     else:
         document = dict(incoming)
     # The patch names only this extension's own entries: another vendor's
-    # entry is never rewritten just because it sat in the same document.
-    patch = {
-        key: dict(incoming[key])
-        for key in ("providers", "models")
-        if isinstance(incoming.get(key), dict)
-    }
+    # entry is never rewritten just because it sat in the same document, and
+    # a model kept as foreign-owned is not sent back to be overwritten.
+    patch: dict[str, Any] = {}
+    incoming_providers = incoming.get("providers")
+    if isinstance(incoming_providers, Mapping):
+        patch["providers"] = dict(incoming_providers)
+    incoming_models = incoming.get("models")
+    if isinstance(incoming_models, Mapping):
+        skipped_names = set(skipped)
+        patch["models"] = {
+            name: value
+            for name, value in incoming_models.items()
+            if name not in skipped_names
+        }
+    if isinstance(patch_version, int) and not isinstance(patch_version, bool):
+        patch["config_version"] = patch_version
+    else:
+        try:
+            patch["config_version"] = _gw_version()
+        except (RuntimeError, OSError) as exc:
+            raise ConfigError(
+                f"cannot determine the gateway config version: {exc}"
+            ) from exc
     if "extensions" in document:
         # Lists are replaced whole by a patch, so the merged union is sent.
         patch["extensions"] = document["extensions"]
-    result = _gw_apply(patch, path, replace=force)
+    try:
+        result = _gw_apply(patch, path, replace=force)
+    except (RuntimeError, OSError) as exc:
+        raise ConfigError(f"cannot write {path} through the gateway: {exc}") from exc
     if not result.get("ok"):
         errors = result.get("errors") or [
-            str(result.get("error") or result.get("raw") or "apply failed")
+            str(result.get("error") or "apply failed")
         ]
         raise ConfigError("; ".join(errors))
     return merged, skipped

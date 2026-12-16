@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 import urllib.error
 from pathlib import Path
 
 import pytest
 
-from llm_rosetta_ext.alcf import commands
+from llm_rosetta_ext.alcf import commands, gateway
 
 FOLDER = Path(__file__).resolve().parents[1]
 
@@ -86,7 +87,25 @@ def test_init_adds_all_clusters(tmp_path: Path, monkeypatch, capsys) -> None:
         "install": ["argonne:alcf"],
     }
     assert document["models"] == {}
+    assert isinstance(document.get("config_version"), int)
     assert "wrote" in capsys.readouterr().out
+
+
+def test_a_fresh_init_is_followed_by_a_merge_init(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+
+    assert commands.init(["--cluster", "metis"]) == 0
+    first = gateway.config_show(tmp_path / "config.jsonc")
+    assert first["migration_pending"] is False
+    assert isinstance(first["document"].get("config_version"), int)
+    capsys.readouterr()
+
+    assert commands.init(["--cluster", "tara"]) == 0
+    second = gateway.config_show(tmp_path / "config.jsonc")
+    assert second["migration_pending"] is False
+    assert set(second["document"]["providers"]) == {"alcf-metis", "alcf-tara"}
 
 
 def test_init_puts_one_model_on_every_named_cluster(tmp_path: Path, monkeypatch) -> None:
@@ -113,6 +132,19 @@ def test_init_merges_and_keeps_other_vendors(tmp_path: Path, monkeypatch) -> Non
     assert document["extensions"]["install"] == ["argonne:argo", "argonne:alcf"]
 
 
+def test_init_keeps_a_model_owned_by_another_vendor(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    destination = _existing(tmp_path)
+
+    assert commands.init(["--cluster", "metis", "--model", "metis:m"]) == 0
+
+    document = _parse(destination)
+    assert document["models"]["m"] == "openai"
+    assert "kept model 'm'" in capsys.readouterr().err
+
+
 def test_init_force_replaces_the_file(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
     destination = _existing(tmp_path)
@@ -122,6 +154,20 @@ def test_init_force_replaces_the_file(tmp_path: Path, monkeypatch) -> None:
     document = _parse(destination)
     assert "openai" not in document["providers"]
     assert "alcf-metis" in document["providers"]
+    shown = gateway.config_show(destination)
+    assert shown["migration_pending"] is False
+    assert isinstance(shown["document"].get("config_version"), int)
+
+
+def test_init_force_replaces_an_unreadable_config(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    path = tmp_path / "config.jsonc"
+    path.write_text("not json {", encoding="utf-8")
+
+    assert commands.init(["--cluster", "metis", "--force"]) == 0
+
+    assert set(_parse(path)["providers"]) == {"alcf-metis"}
+    assert gateway.config_show(path)["migration_pending"] is False
 
 
 def test_init_refuses_to_take_over_a_foreign_provider_name(
@@ -130,7 +176,12 @@ def test_init_refuses_to_take_over_a_foreign_provider_name(
     monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
     path = tmp_path / "config.jsonc"
     path.write_text(
-        '{"providers": {"alcf-metis": {"shim": "chat_completions"}}}', encoding="utf-8"
+        '{\n'
+        '  "config_version": 6,\n'
+        '  "providers": {"alcf-metis": {"shim": "chat_completions",'
+        ' "base_url": "https://api.openai.com/v1", "api_key": "sk-x"}}\n'
+        '}\n',
+        encoding="utf-8",
     )
 
     assert commands.init(["--cluster", "metis"]) == 2
@@ -149,6 +200,20 @@ def test_config_shows_only_the_alcf_part(tmp_path: Path, monkeypatch, capsys) ->
     assert "alcf-metis" in out
     assert "sk-x" not in out
     assert "1 other provider(s) are not shown" in out
+
+
+def test_auth_state_dir_mirrors_the_gateway_layout(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    # An older core has no llm_rosetta.api.paths; the stdlib fallback applies.
+    monkeypatch.setitem(sys.modules, "llm_rosetta.api", None)
+
+    assert commands._auth_state_dir("alcf-metis", {}) == (
+        tmp_path / "data" / "shim-auth" / "alcf-metis"
+    )
+    relative = commands._auth_state_dir(
+        "a/b", {"server": {"data_dir": "custom"}}
+    )
+    assert relative == tmp_path / "custom" / "shim-auth" / "a_b"
 
 
 def test_config_edit_opens_the_shared_file(
@@ -177,19 +242,38 @@ def test_login_delegates_to_the_gateway(
 
     def fake_credential(provider, config_path=None):
         seen.append(provider)
-        return {"ok": True, "provider": provider, "auth_state_dir": "/data/shim-auth/x"}
+        return {
+            "ok": True,
+            "provider": provider,
+            "auth_state_dir": "/data/shim-auth/x",
+            "access_token": "FAKE-TOP-ACCESS",
+            "record": {
+                "access_token": "FAKE-ACCESS",
+                "refresh_token": "FAKE-REFRESH",
+                "id_token": "FAKE-ID",
+            },
+        }
 
     monkeypatch.setattr(commands, "_gw_credential", fake_credential)
 
     assert commands.login([]) == 0
 
     assert seen == ["alcf-tara"]
-    out = capsys.readouterr().out
-    assert "alcf-tara" in out
-    assert "access_token" not in out and "refresh_token" not in out
+    captured = capsys.readouterr()
+    assert "alcf-tara" in captured.out
+    for secret in (
+        "FAKE-TOP-ACCESS",
+        "FAKE-ACCESS",
+        "FAKE-REFRESH",
+        "FAKE-ID",
+        "access_token",
+        "refresh_token",
+        "/data/shim-auth/x",
+    ):
+        assert secret not in captured.out + captured.err
 
 
-def test_login_defaults_to_metis_without_a_config(tmp_path: Path, monkeypatch) -> None:
+def test_login_requires_a_config(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
     seen: list[str] = []
     monkeypatch.setattr(
@@ -198,12 +282,32 @@ def test_login_defaults_to_metis_without_a_config(tmp_path: Path, monkeypatch) -
         lambda provider, config_path=None: seen.append(provider) or {"ok": True},
     )
 
+    assert commands.login([]) == 1
+    assert "llm-rosetta alcf init" in capsys.readouterr().err
+    assert seen == []
+
+
+def test_login_defaults_to_the_first_configured_provider(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    assert commands.init(["--cluster", "metis", "--cluster", "tara"]) == 0
+    capsys.readouterr()
+    seen: list[str] = []
+    monkeypatch.setattr(
+        commands,
+        "_gw_credential",
+        lambda provider, config_path=None: seen.append(provider)
+        or {"ok": True},
+    )
+
     assert commands.login([]) == 0
     assert seen == ["alcf-metis"]
 
 
 def test_login_reports_a_gateway_refusal(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    _existing(tmp_path)
     monkeypatch.setattr(
         commands,
         "_gw_credential",
@@ -215,6 +319,28 @@ def test_login_reports_a_gateway_refusal(tmp_path: Path, monkeypatch, capsys) ->
 
     assert commands.login([]) == 1
     assert "llm-rosetta alcf init" in capsys.readouterr().err
+
+
+def test_init_and_login_report_a_missing_gateway(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    monkeypatch.setenv("LLM_ROSETTA_BIN", str(tmp_path / "no-such-gateway"))
+
+    assert commands.init(["--cluster", "metis"]) == 2
+    assert "gateway not installed" in capsys.readouterr().err
+
+    _existing(tmp_path)
+    assert commands.login([]) == 1
+    assert "gateway not installed" in capsys.readouterr().err
+
+
+def test_init_reports_a_malformed_config(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    (tmp_path / "config.jsonc").write_text("not json {", encoding="utf-8")
+
+    assert commands.init(["--cluster", "metis"]) == 2
+    assert "cannot read" in capsys.readouterr().err
 
 
 def test_models_filters_by_the_cluster_framework(
@@ -268,6 +394,7 @@ def test_an_http_error_carries_the_upstream_explanation(monkeypatch) -> None:
 
 def test_ctrl_c_is_reported_and_exits_130(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    _existing(tmp_path)
 
     def _interrupted(provider, config_path=None):
         raise KeyboardInterrupt
