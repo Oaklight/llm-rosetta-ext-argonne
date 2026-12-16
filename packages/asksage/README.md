@@ -162,7 +162,7 @@ llm-rosetta asksage migrate [config.yaml] [--output PATH] [--force] [--print] [-
 llm-rosetta asksage config  [--path|--show|--edit] [PATH]
 ```
 
-These commands call `llm-rosetta gateway config`, so they need `llm-rosetta-gateway >= 0.15.0.dev1`.
+These commands call `llm-rosetta gateway config` and `llm-rosetta gateway paths`, so they need `llm-rosetta-gateway >= 0.15.0.dev2`.
 
 `init` writes the AskSage providers and no models by default; declare ids with
 `--models` (repeatable) or add them in the admin panel. It no longer probes the
@@ -196,7 +196,7 @@ steps and only runs the gateway when given `--run`.
 
 - Python >= 3.10
 - `llm-rosetta >= 0.14.0.dev56`
-- `llm-rosetta-gateway >= 0.15.0.dev1` for the `llm-rosetta gateway config` subcommands that `asksage init`, `migrate` and `config` call
+- `llm-rosetta-gateway >= 0.15.0.dev2` for the `llm-rosetta gateway config` and `llm-rosetta gateway paths` subcommands that `asksage init`, `migrate` and `config` call
 - One of `ASKSAGE_TOKEN_API_KEY` / `ASK_SAGE_API` / `ASKSAGE_API_KEY` in the gateway's environment, for the shipped exchange to mint its token
 
 ## Tests

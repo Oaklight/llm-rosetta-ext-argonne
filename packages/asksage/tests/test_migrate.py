@@ -102,13 +102,13 @@ def test_migrate_merges_into_an_existing_config(tmp_path: Path) -> None:
     legacy = _legacy(tmp_path, ["api_key: k-1"])
     out = tmp_path / "config.jsonc"
     out.write_text(
-        '{\n'
+        "{\n"
         '  "config_version": 6,\n'
         '  "providers": {"other": {"type": "chat_completions", "base_url": "https://api.openai.com/v1", "api_key": "sk-x"}},\n'
         '  "models": {"m": "other"},\n'
         '  "extensions": {"sources": ["argonne"], "install": ["argonne:argo"]},\n'
         '  "server": {"host": "127.0.0.1", "port": 18765}\n'
-        '}\n',
+        "}\n",
         encoding="utf-8",
     )
 
@@ -173,17 +173,47 @@ def test_the_manifest_lists_the_commands_commands_exposes() -> None:
     assert set(commands.COMMANDS) == {"init", "migrate", "config"}
 
 
-def test_the_default_config_lives_at_the_root(tmp_path, monkeypatch):
+def test_the_default_config_comes_from_gateway_paths(tmp_path, monkeypatch):
     from llm_rosetta_ext.asksage.migrate import default_config_path
 
     monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
     assert default_config_path() == tmp_path / "config.jsonc"
 
 
+def test_gateway_paths_reports_the_config_and_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+
+    layout = gateway.paths()
+
+    assert layout["paths"]["config"] == str(tmp_path / "config.jsonc")
+    assert layout["paths"]["root"] == str(tmp_path)
+
+
+def test_missing_gateway_on_the_default_config_path_is_a_clean_error(
+    tmp_path, monkeypatch, capsys
+):
+    legacy = _legacy(tmp_path, ["api_key: k-1"])
+    monkeypatch.setenv("LLM_ROSETTA_BIN", str(tmp_path / "no-such-llm-rosetta"))
+
+    assert migrate.main([str(legacy), "--no-probe"]) == 2
+
+    err = capsys.readouterr().err
+    assert err.startswith("error:")
+    assert "gateway not installed" in err
+    assert "Traceback" not in err
+
+
+def test_print_does_not_need_the_gateway(tmp_path, monkeypatch, capsys):
+    legacy = _legacy(tmp_path, ["api_key: k-1"])
+    monkeypatch.setenv("LLM_ROSETTA_BIN", str(tmp_path / "no-such-llm-rosetta"))
+
+    assert migrate.main([str(legacy), "--print"]) == 0
+
+    assert '"extensions"' in capsys.readouterr().out
+
+
 def test_migrate_twice_on_its_own_output_succeeds(tmp_path: Path) -> None:
-    legacy = _legacy(
-        tmp_path, ["host: 127.0.0.1", "port: 50733", "api_key: k-1"]
-    )
+    legacy = _legacy(tmp_path, ["host: 127.0.0.1", "port: 50733", "api_key: k-1"])
     out = tmp_path / "config.jsonc"
 
     assert migrate.main([str(legacy), "--output", str(out), "--no-probe"]) == 0

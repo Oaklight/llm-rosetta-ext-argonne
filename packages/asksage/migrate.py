@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 import urllib.error
@@ -42,6 +41,7 @@ from llm_rosetta.contracts.yaml import load as load_yaml
 
 from .gateway import config_apply as _gw_apply
 from .gateway import config_show as _gw_show
+from .gateway import paths as _gw_paths
 
 #: The AskSage shim the generated providers use.
 CHAT_SHIM = "asksage--chat_completions"
@@ -83,44 +83,29 @@ class ApiKey:
     name: str
 
 
-def _root() -> Path:
-    """The gateway's one ROOT.
-
-    ``llm_rosetta.api.paths`` owns the table from 0.14.0.dev57 on.  A core
-    from before that release has no such name, and the extension still has to
-    run against it: the same table is applied here with the standard library.
-    """
-    try:
-        from llm_rosetta.api import paths
-    except ImportError:
-        pass
-    else:
-        return paths.root()
-    raw = os.environ.get("LLM_ROSETTA_HOME")
-    if raw:
-        path = Path(raw).expanduser()
-        return path if path.is_absolute() else Path(os.path.abspath(path))
-    home = Path.home()
-    if sys.platform.startswith("win"):
-        base = os.environ.get("LOCALAPPDATA")
-        if base and os.path.isabs(base):
-            return Path(base) / "llm-rosetta"
-        return home / "AppData" / "Local" / "llm-rosetta"
-    if sys.platform == "darwin":
-        return home / "Library" / "Application Support" / "llm-rosetta"
-    xdg = os.environ.get("XDG_DATA_HOME")
-    if xdg and os.path.isabs(xdg):
-        return Path(xdg) / "llm-rosetta"
-    return home / ".local" / "share" / "llm-rosetta"
-
-
 def default_config_path() -> Path:
     """Return the gateway config ``migrate`` writes and ``config`` reads.
 
-    The gateway has one config at the ROOT; there is no per-vendor file.
-    ``LLM_ROSETTA_HOME`` moves it with the rest of the ROOT.
+    The gateway resolves the path through ``gateway paths --json``, so the
+    extension follows the same ROOT, ``LLM_ROSETTA_HOME`` and platform table
+    the gateway serves.
+
+    Raises:
+        MigrationError: The gateway is unavailable or reported no config path.
     """
-    return _root() / "config.jsonc"
+    try:
+        data = _gw_paths()
+    except Exception as exc:  # noqa: BLE001 - gateway's own words
+        raise MigrationError(f"cannot resolve the gateway config path: {exc}") from exc
+    layout = data.get("paths")
+    config = layout.get("config") if isinstance(layout, Mapping) else None
+    if not isinstance(config, str) or not config:
+        root = layout.get("root") if isinstance(layout, Mapping) else None
+        if isinstance(root, str) and root:
+            config = str(Path(root) / "config.jsonc")
+        else:
+            raise MigrationError("the gateway returned no config path")
+    return Path(config)
 
 
 def find_legacy(explicit: str | Path | None = None) -> Path | None:
@@ -347,8 +332,11 @@ def render(
     return "\n".join(header) + "\n" + json.dumps(document, indent=2) + "\n"
 
 
-def load_document(path: Path) -> dict[str, Any]:
-    """Read the gateway config through the gateway itself.
+def load_show(path: Path) -> dict[str, Any]:
+    """Read the gateway's full config show payload for *path*.
+
+    The payload carries the ``document`` and the derived ``references`` block;
+    both come from one gateway read.
 
     Raises:
         MigrationError: The gateway is unavailable or refused the read.
@@ -357,6 +345,18 @@ def load_document(path: Path) -> dict[str, Any]:
         data = _gw_show(path)
     except Exception as exc:  # noqa: BLE001 - gateway's own words
         raise MigrationError(f"cannot read {path} through the gateway: {exc}") from exc
+    if not isinstance(data, dict):
+        raise MigrationError(f"the gateway returned no config for {path}")
+    return data
+
+
+def load_document(path: Path) -> dict[str, Any]:
+    """Read the gateway config through the gateway itself.
+
+    Raises:
+        MigrationError: The gateway is unavailable or refused the read.
+    """
+    data = load_show(path)
     document = data.get("document")
     if not isinstance(document, dict):
         raise MigrationError(f"the gateway returned no config document for {path}")
@@ -469,7 +469,7 @@ def start_command(path: Path, *, cert_path: Any = None) -> str:
         prefix = f'SSL_CERT_FILE="{Path(cert_path).expanduser()}" '
     try:
         default = path.resolve() == default_config_path()
-    except OSError:
+    except (OSError, MigrationError):
         default = False
     if default:
         return f"{prefix}llm-rosetta-gateway"
@@ -537,12 +537,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         document = build_document(
             legacy, _seed_models(legacy, legacy_path, args.no_probe)
         )
-        destination = (
-            Path(args.output).expanduser() if args.output else default_config_path()
-        )
         if args.print:
             print(render(document, source=str(legacy_path)), end="")
             return 0
+        destination = (
+            Path(args.output).expanduser() if args.output else default_config_path()
+        )
         merged = write_document(destination, document, force=args.force)
     except MigrationError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -564,6 +564,7 @@ __all__ = [
     "find_legacy",
     "load_document",
     "load_legacy",
+    "load_show",
     "main",
     "merge_document",
     "models_from_cache",

@@ -6,6 +6,10 @@ those providers:
 
 * ``--show`` prints that subset, never the whole file;
 * ``--edit`` opens the ROOT ``config.jsonc`` in ``$EDITOR``.
+
+Both the document and its reference graph come from the gateway's
+``gateway config show --json`` output, so lanes, upstream overrides and
+routing rules are classified the same way the gateway routes them.
 """
 
 from __future__ import annotations
@@ -15,7 +19,7 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -72,43 +76,95 @@ def _owned(entry: Any) -> bool:
     return isinstance(declared, str) and declared.startswith(SHIM_PREFIX)
 
 
-def _model_providers(value: Any) -> list[str]:
-    """Return the provider names a model entry references."""
-    if isinstance(value, str):
-        return [value]
-    if not isinstance(value, dict):
+def _clean_providers(value: Any) -> list[str]:
+    """Return the non-empty provider names in a reference list."""
+    if not isinstance(value, list):
         return []
-    single = value.get("provider")
-    if isinstance(single, str):
-        return [single]
-    lanes = value.get("providers")
-    if isinstance(lanes, list):
-        return [
-            lane["name"]
-            for lane in lanes
-            if isinstance(lane, dict) and isinstance(lane.get("name"), str)
-        ]
-    return []
+    return [name for name in value if isinstance(name, str) and name]
 
 
-def subset(document: dict[str, Any]) -> tuple[dict[str, Any], list[str], int]:
+def _model_references(references: Mapping[str, Any], model: str) -> list[str]:
+    """Return the providers the gateway references attribute to *model*.
+
+    ``model_to_providers`` is the gateway's merged view of lanes and
+    ``routing.rules`` targets.  When only the structured members are present,
+    they are read directly so the same model classification still works.
+    """
+    by_model = references.get("model_to_providers")
+    if isinstance(by_model, Mapping) and model in by_model:
+        return _clean_providers(by_model.get(model))
+
+    names: list[str] = []
+    lanes = references.get("model_lanes")
+    if isinstance(lanes, Mapping):
+        for lane in lanes.get(model) or []:
+            if isinstance(lane, Mapping):
+                name = lane.get("provider")
+                if isinstance(name, str) and name and name not in names:
+                    names.append(name)
+    rules = references.get("routing_rules")
+    if isinstance(rules, Mapping):
+        for rule in rules.get(model) or []:
+            if isinstance(rule, Mapping):
+                name = rule.get("provider")
+                if isinstance(name, str) and name and name not in names:
+                    names.append(name)
+    if names:
+        return names
+
+    by_provider = references.get("provider_to_models")
+    if isinstance(by_provider, Mapping):
+        for provider, models in by_provider.items():
+            if (
+                isinstance(provider, str)
+                and isinstance(models, list)
+                and model in models
+            ):
+                names.append(provider)
+    return names
+
+
+def subset(
+    document: Mapping[str, Any],
+    references: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, Any], list[str], int]:
     """Return the AskSage-only view and what was left out.
+
+    Args:
+        document: The raw gateway config document, or a full
+            ``gateway config show --json`` payload.
+        references: The payload's ``references`` block.  Optional when
+            *document* is a full show payload.
 
     Returns:
         The subset, the names of foreign providers, and the number of models
         that mix owned and foreign providers (so they cannot be shown alone).
+
+    Raises:
+        ValueError: No gateway ``references`` block is available.
     """
+    if references is None:
+        shown_document = document.get("document")
+        shown_references = document.get("references")
+        if isinstance(shown_document, Mapping) and isinstance(
+            shown_references, Mapping
+        ):
+            document = shown_document
+            references = shown_references
+    if not isinstance(references, Mapping):
+        raise ValueError("the gateway's references block is required for the subset")
+
     all_providers = document.get("providers")
-    providers = {
-        name: entry for name, entry in (all_providers or {}).items() if _owned(entry)
-    }
-    foreign = [
-        name for name, entry in (all_providers or {}).items() if not _owned(entry)
-    ]
+    provider_items = all_providers.items() if isinstance(all_providers, Mapping) else ()
+    providers = {name: entry for name, entry in provider_items if _owned(entry)}
+    foreign = [name for name, entry in provider_items if not _owned(entry)]
+
+    all_models = document.get("models")
+    model_items = all_models.items() if isinstance(all_models, Mapping) else ()
     models: dict[str, Any] = {}
     mixed = 0
-    for name, value in (document.get("models") or {}).items():
-        referenced = _model_providers(value)
+    for name, value in model_items:
+        referenced = _model_references(references, name)
         if not referenced:
             continue
         if all(provider in providers for provider in referenced):
@@ -122,7 +178,7 @@ def subset(document: dict[str, Any]) -> tuple[dict[str, Any], list[str], int]:
         "models": models,
     }
     server = document.get("server")
-    if isinstance(server, dict):
+    if isinstance(server, Mapping):
         kept = {
             key: value
             for key, value in server.items()
@@ -138,7 +194,11 @@ def subset(document: dict[str, Any]) -> tuple[dict[str, Any], list[str], int]:
 def main(argv: Sequence[str] | None = None) -> int:
     """Print, locate or edit the AskSage part of a gateway config."""
     args = build_parser().parse_args(argv)
-    path = _path(args)
+    try:
+        path = _path(args)
+    except _migrate.MigrationError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
     if args.path:
         print(path)
@@ -154,12 +214,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     try:
-        document = load_document(path)
+        shown = _migrate.load_show(path)
+        document = shown.get("document")
+        references = shown.get("references")
+        if not isinstance(document, Mapping):
+            raise _migrate.MigrationError(
+                f"the gateway returned no config document for {path}"
+            )
+        if not isinstance(references, Mapping):
+            raise _migrate.MigrationError(
+                f"the gateway returned no config references for {path}; "
+                "llm-rosetta-gateway >= 0.15.0.dev2 is required"
+            )
+        view, foreign, mixed = subset(document, references)
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-
-    view, foreign, mixed = subset(document)
 
     if args.edit:
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"

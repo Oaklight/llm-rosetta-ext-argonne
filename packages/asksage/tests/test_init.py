@@ -96,9 +96,7 @@ def test_main_merges_into_an_existing_config(
         encoding="utf-8",
     )
 
-    code = init.main(
-        ["--no-input", "--api-key", "k-1", "--output", str(destination)]
-    )
+    code = init.main(["--no-input", "--api-key", "k-1", "--output", str(destination)])
 
     assert code == 0
     document = _parse(destination.read_text(encoding="utf-8"))
@@ -184,9 +182,7 @@ def test_init_writes_no_models_by_default(
 ) -> None:
     destination = tmp_path / "config.jsonc"
 
-    code = init.main(
-        ["--no-input", "--api-key", "k-1", "--output", str(destination)]
-    )
+    code = init.main(["--no-input", "--api-key", "k-1", "--output", str(destination)])
 
     assert code == 0
     document = _parse(destination.read_text(encoding="utf-8"))
@@ -215,9 +211,7 @@ def test_missing_gateway_is_a_clean_error(
     destination = tmp_path / "config.jsonc"
     monkeypatch.setenv("LLM_ROSETTA_BIN", str(tmp_path / "no-such-llm-rosetta"))
 
-    code = init.main(
-        ["--no-input", "--api-key", "k-1", "--output", str(destination)]
-    )
+    code = init.main(["--no-input", "--api-key", "k-1", "--output", str(destination)])
 
     assert code == 2
     err = capsys.readouterr().err
@@ -226,15 +220,27 @@ def test_missing_gateway_is_a_clean_error(
     assert not destination.exists()
 
 
+def test_missing_gateway_on_the_default_path_is_a_clean_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_BIN", str(tmp_path / "no-such-llm-rosetta"))
+
+    code = init.main(["--no-input", "--api-key", "k-1"])
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error:")
+    assert "gateway not installed" in err
+    assert "Traceback" not in err
+
+
 def test_merge_refuses_a_config_behind_the_current_schema(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     destination = tmp_path / "config.jsonc"
     destination.write_text('{"providers": {}, "models": {}}', encoding="utf-8")
 
-    code = init.main(
-        ["--no-input", "--api-key", "k-1", "--output", str(destination)]
-    )
+    code = init.main(["--no-input", "--api-key", "k-1", "--output", str(destination)])
 
     assert code == 2
     err = capsys.readouterr().err
@@ -249,9 +255,7 @@ def test_invalid_existing_config_is_a_clean_error(
     destination = tmp_path / "config.jsonc"
     destination.write_text("operator's file", encoding="utf-8")
 
-    code = init.main(
-        ["--no-input", "--api-key", "k-1", "--output", str(destination)]
-    )
+    code = init.main(["--no-input", "--api-key", "k-1", "--output", str(destination)])
 
     assert code == 2
     err = capsys.readouterr().err
