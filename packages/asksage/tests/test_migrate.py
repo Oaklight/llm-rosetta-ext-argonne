@@ -138,7 +138,9 @@ def test_migrate_print_writes_nothing(
     legacy = _legacy(tmp_path, ["api_key: k-1"])
     out = tmp_path / "asksage.jsonc"
 
-    assert migrate.main([str(legacy), "--output", str(out), "--print"]) == 0
+    assert (
+        migrate.main([str(legacy), "--output", str(out), "--print", "--no-probe"]) == 0
+    )
 
     assert not out.exists()
     assert '"extensions"' in capsys.readouterr().out
@@ -207,7 +209,7 @@ def test_print_does_not_need_the_gateway(tmp_path, monkeypatch, capsys):
     legacy = _legacy(tmp_path, ["api_key: k-1"])
     monkeypatch.setenv("LLM_ROSETTA_BIN", str(tmp_path / "no-such-llm-rosetta"))
 
-    assert migrate.main([str(legacy), "--print"]) == 0
+    assert migrate.main([str(legacy), "--print", "--no-probe"]) == 0
 
     assert '"extensions"' in capsys.readouterr().out
 

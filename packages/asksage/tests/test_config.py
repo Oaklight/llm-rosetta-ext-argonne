@@ -164,6 +164,47 @@ def test_subset_requires_gateway_references() -> None:
         config.subset(document)
 
 
+def test_subset_reads_model_lanes_and_routing_rules_without_the_merged_map() -> None:
+    document = json.loads(ROUTED)
+    references = {
+        "model_lanes": {
+            "only-asksage": [{"provider": "asksage", "upstream_model": None}],
+            "owned-lane": [{"provider": "asksage", "upstream_model": "up-a"}],
+            "mixed-lane": [
+                {"provider": "asksage", "upstream_model": "up-a"},
+                {"provider": "openai", "upstream_model": "up-b"},
+            ],
+            "only-openai": [{"provider": "openai", "upstream_model": None}],
+        },
+        "routing_rules": {
+            "routed-owned": [{"action": "use", "provider": "asksage"}],
+            "mixed-lane": [{"action": "use", "provider": "openai"}],
+        },
+    }
+
+    view, foreign, mixed = config.subset(document, references)
+
+    assert set(view["models"]) == {"only-asksage", "owned-lane", "routed-owned"}
+    assert foreign == ["openai"]
+    assert mixed == 1
+
+
+def test_subset_reads_provider_to_models_without_the_merged_map() -> None:
+    document = json.loads(ROUTED)
+    references = {
+        "provider_to_models": {
+            "asksage": ["only-asksage", "mixed"],
+            "openai": ["mixed", "only-openai"],
+        }
+    }
+
+    view, foreign, mixed = config.subset(document, references)
+
+    assert set(view["models"]) == {"only-asksage"}
+    assert foreign == ["openai"]
+    assert mixed == 1
+
+
 def test_show_reports_a_gateway_without_references(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
