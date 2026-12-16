@@ -12,11 +12,23 @@ from llm_rosetta_ext.argo import config
 SHARED = """\
 // a gateway config with more than one vendor
 {
-  "config_version": 1,
+  "config_version": 6,
   "providers": {
-    "argo-chat": {"shim": "argo--chat_completions", "api_key": "me"},
-    "argo-messages": {"shim": "argo--messages", "api_key": "me"},
-    "openai": {"shim": "chat_completions", "api_key": "sk-test"},
+    "argo-chat": {
+      "shim": "argo--chat_completions",
+      "api_key": "me",
+      "base_url": "https://apps.inside.anl.gov/argoapi/v1",
+    },
+    "argo-messages": {
+      "shim": "argo--messages",
+      "api_key": "me",
+      "base_url": "https://apps.inside.anl.gov/argoapi",
+    },
+    "openai": {
+      "type": "chat_completions",
+      "api_key": "sk-test",
+      "base_url": "https://api.openai.com/v1",
+    },
   },
   "server": {"host": "0.0.0.0", "port": 44497},
   "models": {
@@ -31,8 +43,14 @@ SHARED = """\
 
 DEDICATED = """\
 {
-  "config_version": 1,
-  "providers": {"argo-chat": {"shim": "argo--chat_completions"}},
+  "config_version": 6,
+  "providers": {
+    "argo-chat": {
+      "shim": "argo--chat_completions",
+      "api_key": "me",
+      "base_url": "https://apps.inside.anl.gov/argoapi/v1"
+    }
+  },
   "models": {"m": {"providers": [{"name": "argo-chat"}]}}
 }
 """

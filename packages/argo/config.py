@@ -116,7 +116,7 @@ def subset(document: dict[str, Any]) -> tuple[dict[str, Any], list[str], int]:
             mixed += 1
 
     view: dict[str, Any] = {
-        "config_version": document.get("config_version", 1),
+        "config_version": document.get("config_version", _migrate.CONFIG_VERSION),
         "providers": providers,
         "models": models,
     }

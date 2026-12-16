@@ -155,13 +155,17 @@ def main(
     destination = (
         Path(args.output).expanduser() if args.output else migrate.default_config_path()
     )
-    merged = migrate.write_document(
-        destination,
-        document,
-        source="user answers",
-        generator="llm-rosetta argo init",
-        force=args.force,
-    )
+    try:
+        merged = migrate.write_document(
+            destination,
+            document,
+            source="user answers",
+            generator="llm-rosetta argo init",
+            force=args.force,
+        )
+    except (InitError, migrate.MigrationError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
     print(f"wrote {destination}" + (" (merged)" if merged else ""))
     print("start it with:")
