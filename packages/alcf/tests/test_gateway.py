@@ -73,9 +73,12 @@ def test_login_succeeds_with_prompt_prefixed_json_and_no_token_output(
     fake = _fake_gateway(
         tmp_path,
         """\
-import json, sys
+import json, os, sys
 args = sys.argv[1:]
-if args[:3] == ["gateway", "config", "show"]:
+if args[:2] == ["gateway", "paths"]:
+    home = os.environ["LLM_ROSETTA_HOME"]
+    print(json.dumps({"paths": {"root": home, "config": home + "/config.jsonc"}}))
+elif args[:3] == ["gateway", "config", "show"]:
     print(json.dumps({"document": {
         "config_version": 6,
         "providers": {"alcf-tara": {"shim": "alcf_tara--chat_completions"}},
@@ -243,7 +246,9 @@ else:
     assert "invalid" in refused["errors"][0]
 
 
-def test_config_schema_version_asks_the_gateway(tmp_path, monkeypatch) -> None:
+def test_config_schema_version_asks_show_without_writing_a_config(
+    tmp_path, monkeypatch
+) -> None:
     seen = tmp_path / "seen.json"
     fake = _fake_gateway(
         tmp_path,
@@ -252,16 +257,62 @@ import json, sys
 open({str(seen)!r}, "w").write(json.dumps(sys.argv[1:]))
 print(json.dumps({{
     "document": {{"config_version": 6, "providers": {{}}, "models": {{}}}},
-    "migration_pending": True,
+    "schema_version": 6,
+    "migration_pending": False,
 }}))
 """,
     )
     monkeypatch.setenv("LLM_ROSETTA_BIN", str(fake))
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path / "home"))
 
     assert gateway.config_schema_version() == 6
     argv = json.loads(seen.read_text())
-    assert argv[:4] == ["gateway", "config", "show", "--config"]
-    assert argv[-1] == "--json"
+    assert argv == ["gateway", "config", "show", "--json"]
+    assert not any(arg.endswith("config.jsonc") for arg in argv)
+    assert not (tmp_path / "home").exists()
+
+
+def test_config_schema_version_falls_back_when_the_config_is_unreadable(
+    tmp_path, monkeypatch
+) -> None:
+    log = tmp_path / "seen.jsonl"
+    fake = _fake_gateway(
+        tmp_path,
+        f"""\
+import json, sys
+with open({str(log)!r}, "a") as handle:
+    handle.write(json.dumps(sys.argv[1:]) + "\\n")
+if "--config" not in sys.argv[1:]:
+    print(json.dumps({{"ok": False, "errors": ["config is broken"]}}), file=sys.stderr)
+    sys.exit(2)
+print(json.dumps({{"schema_version": 7}}))
+""",
+    )
+    monkeypatch.setenv("LLM_ROSETTA_BIN", str(fake))
+
+    assert gateway.config_schema_version() == 7
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert calls[0] == ["gateway", "config", "show", "--json"]
+    probe = calls[1][calls[1].index("--config") + 1]
+    assert probe.endswith("empty.json")
+    assert not Path(probe).exists()
+
+
+def test_paths_asks_the_gateway(tmp_path, monkeypatch) -> None:
+    seen = tmp_path / "seen.json"
+    fake = _fake_gateway(
+        tmp_path,
+        f"""\
+import json, sys
+open({str(seen)!r}, "w").write(json.dumps(sys.argv[1:]))
+print(json.dumps({{"paths": {{"root": "/root", "config": "/root/config.jsonc"}}}}))
+""",
+    )
+    monkeypatch.setenv("LLM_ROSETTA_BIN", str(fake))
+
+    data = gateway.paths()
+    assert data["paths"]["config"] == "/root/config.jsonc"
+    assert json.loads(seen.read_text()) == ["gateway", "paths", "--json"]
 
 
 def test_missing_gateway_raises_a_runtime_error(tmp_path, monkeypatch) -> None:
@@ -271,5 +322,9 @@ def test_missing_gateway_raises_a_runtime_error(tmp_path, monkeypatch) -> None:
         gateway.config_show(tmp_path / "config.jsonc")
     with pytest.raises(RuntimeError, match="gateway not installed"):
         gateway.config_apply({}, tmp_path / "config.jsonc")
+    with pytest.raises(RuntimeError, match="gateway not installed"):
+        gateway.paths()
+    with pytest.raises(RuntimeError, match="gateway not installed"):
+        gateway.config_schema_version()
     with pytest.raises(RuntimeError, match="gateway not installed"):
         gateway.credential("alcf-tara", None)

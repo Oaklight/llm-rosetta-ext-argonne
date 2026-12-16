@@ -115,24 +115,53 @@ def config_show(
     return data
 
 
+def paths() -> dict[str, Any]:
+    """Read the gateway's resolved paths through ``gateway paths --json``.
+
+    Raises:
+        RuntimeError: The gateway is unavailable, refused the request, or did
+            not return JSON.
+    """
+    args = [_bin(), "gateway", "paths", "--json"]
+    try:
+        proc = subprocess.run(args, capture_output=True, text=True, check=False)
+    except FileNotFoundError as exc:
+        raise RuntimeError(_GATEWAY_MISSING) from exc
+    except OSError as exc:
+        raise RuntimeError(f"cannot run gateway: {exc}") from exc
+    if proc.returncode != 0:
+        raise RuntimeError(_error_message(proc))
+    data = _parse_json(proc.stdout)
+    if data is None:
+        raise RuntimeError(
+            f"gateway paths did not return JSON: {_error_message(proc)}"
+        )
+    return data
+
+
 def config_schema_version() -> int:
     """Ask the gateway for the config schema version it currently writes.
 
-    ``gateway config show`` applies the load-time migrations to the document
-    it prints; showing an empty document reports the current
-    ``config_version`` without touching the real config file.
+    ``gateway config show --json`` reports the gateway's current
+    ``schema_version`` even when no config file exists, so the version is
+    read without writing a config file.  When the resolved config cannot be
+    read (for example a malformed file that ``--force`` is about to replace),
+    the same question is asked about an empty path that does not exist.
 
     Raises:
         RuntimeError: The gateway is unavailable or reported no version.
     """
-    with tempfile.TemporaryDirectory(prefix="llm-rosetta-alcf-") as tmp:
-        probe = Path(tmp) / "config.jsonc"
-        probe.write_text("{}\n", encoding="utf-8")
-        data = config_show(probe)
-    document = data.get("document")
-    version = document.get("config_version") if isinstance(document, dict) else None
+    try:
+        data = config_show(None)
+    except RuntimeError as first:
+        with tempfile.TemporaryDirectory(prefix="llm-rosetta-alcf-") as tmp:
+            try:
+                data = config_show(Path(tmp) / "empty.json")
+            except RuntimeError:
+                raise first from None
+    version = data.get("schema_version")
     if not isinstance(version, int) or isinstance(version, bool):
-        raise RuntimeError("gateway did not report a config_version")
+        raise RuntimeError("gateway did not report a schema_version")
     return version
 
 
