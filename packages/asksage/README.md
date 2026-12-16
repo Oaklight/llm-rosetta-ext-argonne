@@ -205,7 +205,7 @@ steps and only runs the gateway when given `--run`.
 python -m pytest packages/asksage/tests
 ```
 
-The command tests run `llm-rosetta gateway config ...`, so they need the gateway distribution (`llm-rosetta-gateway`) with that subcommand; the embeddings tests also import `llm_rosetta_gateway`.
+The command tests run `llm-rosetta gateway config` and `llm-rosetta gateway paths` and read the gateway's `references` block, so they need `llm-rosetta-gateway >= 0.15.0.dev2`; the embeddings tests also import `llm_rosetta_gateway`.
 
 ## Live verification
 
