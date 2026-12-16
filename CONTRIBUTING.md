@@ -1,6 +1,6 @@
 # Contributing
 
-1. Run `llm-rosetta ext new <id> --dest packages` (see `AGENTS.md`, *Creating an extension*), then edit `plugin.yaml`.
+1. Run `llm-rosetta ext new <id> --dest packages` (see `AGENTS.md`, *Creating an extension*), then edit `plugin.yaml` and add `__version__` to `__init__.py`.
 2. Keep it self-contained (see `AGENTS.md`). Add tests under `tests/`.
 3. `python scripts/check_layout.py`, `llm-rosetta ext check packages/<id>`, then run your package's tests against current llm-rosetta core.
 4. Open a pull request that touches only your folder.
