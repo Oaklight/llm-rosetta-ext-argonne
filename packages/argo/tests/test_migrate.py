@@ -276,3 +276,76 @@ def test_the_default_config_lives_at_the_root(tmp_path, monkeypatch):
 
     monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
     assert default_config_path() == tmp_path / "config.jsonc"
+
+
+def test_default_config_path_uses_gateway_paths(tmp_path, monkeypatch):
+    config_path = tmp_path / "from-gateway.jsonc"
+    monkeypatch.setattr(
+        migrate,
+        "_gw_paths",
+        lambda: {
+            "paths": {
+                "root": str(tmp_path),
+                "config": str(config_path),
+            }
+        },
+    )
+
+    assert migrate.default_config_path() == config_path
+
+
+def test_default_config_path_falls_back_to_root_when_config_missing(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        migrate, "_gw_paths", lambda: {"paths": {"root": str(tmp_path)}}
+    )
+
+    assert migrate.default_config_path() == tmp_path / "config.jsonc"
+
+
+def test_default_config_path_rejects_missing_gateway_paths(monkeypatch):
+    monkeypatch.setattr(migrate, "_gw_paths", lambda: {"paths": {}})
+
+    with pytest.raises(migrate.MigrationError, match="no paths.config or paths.root"):
+        migrate.default_config_path()
+
+
+def test_default_config_path_reports_a_missing_gateway(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("LLM_ROSETTA_BIN", str(tmp_path / "no-such-llm-rosetta"))
+
+    with pytest.raises(migrate.MigrationError, match="gateway not installed"):
+        migrate.default_config_path()
+
+    legacy = _legacy(tmp_path)
+    assert migrate.main([str(legacy)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ")
+    assert "gateway not installed" in err
+    assert not (tmp_path / "config.jsonc").exists()
+
+
+def test_migrate_writes_to_the_gateway_default_path(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(home))
+    legacy = _legacy(tmp_path)
+
+    assert migrate.main([str(legacy)]) == 0
+
+    out = home / "config.jsonc"
+    assert out.is_file()
+    printed = capsys.readouterr().out
+    assert f"wrote {out}" in printed
+    assert "llm-rosetta-gateway" in printed
+
+
+def test_migrate_print_needs_no_gateway(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("LLM_ROSETTA_BIN", str(tmp_path / "no-such-llm-rosetta"))
+    legacy = _legacy(tmp_path)
+
+    assert migrate.main([str(legacy), "--print"]) == 0
+
+    out_text = capsys.readouterr().out
+    assert '"config_version": 6' in out_text
+    assert not (tmp_path / "config.jsonc").exists()

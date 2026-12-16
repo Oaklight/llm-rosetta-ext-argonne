@@ -162,6 +162,36 @@ def test_main_reports_a_missing_gateway_cleanly(
     assert not destination.exists()
 
 
+def test_main_uses_the_gateway_default_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(home))
+
+    code = init.main(["--no-input", "--user", "me"])
+
+    assert code == 0
+    destination = home / "config.jsonc"
+    assert destination.is_file()
+    printed = capsys.readouterr().out
+    assert f"wrote {destination}" in printed
+    assert "llm-rosetta-gateway" in printed
+
+
+def test_main_reports_a_missing_gateway_for_the_default_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_BIN", str(tmp_path / "no-such-llm-rosetta"))
+
+    code = init.main(["--no-input", "--user", "me"])
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ")
+    assert "gateway not installed" in err
+
+
 def test_main_reports_a_gateway_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
