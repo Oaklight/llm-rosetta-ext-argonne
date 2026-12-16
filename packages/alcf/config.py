@@ -13,8 +13,6 @@ vendor's providers and models untouched.
 
 from __future__ import annotations
 
-import os
-import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -22,6 +20,7 @@ from typing import Any
 from .gateway import config_apply as _gw_apply
 from .gateway import config_schema_version as _gw_version
 from .gateway import config_show as _gw_show
+from .gateway import paths as _gw_paths
 
 #: Every provider this extension owns declares a shim with this prefix.
 SHIM_PREFIX = "alcf_"
@@ -31,44 +30,21 @@ class ConfigError(ValueError):
     """The gateway config cannot be read, merged, or written."""
 
 
-def root() -> Path:
-    """Return the gateway's one ROOT.
-
-    ``llm_rosetta.api.paths`` owns the table from 0.14.0.dev57 on.  A core
-    from before that release has no such name, so the same table is applied
-    here with the standard library.
-    """
-    try:
-        from llm_rosetta.api import paths
-    except ImportError:
-        pass
-    else:
-        return paths.root()
-    raw = os.environ.get("LLM_ROSETTA_HOME")
-    if raw:
-        path = Path(raw).expanduser()
-        return path if path.is_absolute() else Path(os.path.abspath(path))
-    home = Path.home()
-    if sys.platform.startswith("win"):
-        base = os.environ.get("LOCALAPPDATA")
-        if base and os.path.isabs(base):
-            return Path(base) / "llm-rosetta"
-        return home / "AppData" / "Local" / "llm-rosetta"
-    if sys.platform == "darwin":
-        return home / "Library" / "Application Support" / "llm-rosetta"
-    xdg = os.environ.get("XDG_DATA_HOME")
-    if xdg and os.path.isabs(xdg):
-        return Path(xdg) / "llm-rosetta"
-    return home / ".local" / "share" / "llm-rosetta"
-
-
 def default_config_path() -> Path:
-    """Return the gateway config these commands write and read."""
-    return root() / "config.jsonc"
+    """Return the config path the gateway resolves for this host."""
+    try:
+        data = _gw_paths()
+    except Exception as exc:  # noqa: BLE001 - gateway's own words
+        raise ConfigError(f"cannot resolve the gateway config path: {exc}") from exc
+    paths = data.get("paths") if isinstance(data, dict) else None
+    config = paths.get("config") if isinstance(paths, dict) else None
+    if not isinstance(config, str) or not config:
+        raise ConfigError("the gateway did not report paths.config")
+    return Path(config)
 
 
-def load_document(path: Path) -> dict[str, Any]:
-    """Read the gateway config through the gateway itself.
+def load_show(path: Path) -> dict[str, Any]:
+    """Read the gateway config and its derived references through the gateway.
 
     Raises:
         ConfigError: The gateway is unavailable or refused the read.
@@ -77,10 +53,18 @@ def load_document(path: Path) -> dict[str, Any]:
         data = _gw_show(path)
     except Exception as exc:  # noqa: BLE001 - gateway's own words
         raise ConfigError(f"cannot read {path} through the gateway: {exc}") from exc
-    document = data.get("document") if isinstance(data, dict) else None
-    if not isinstance(document, dict):
+    if not isinstance(data, dict) or not isinstance(data.get("document"), dict):
         raise ConfigError(f"the gateway did not return a config document for {path}")
-    return document
+    return data
+
+
+def load_document(path: Path) -> dict[str, Any]:
+    """Read the gateway config document through the gateway itself.
+
+    Raises:
+        ConfigError: The gateway is unavailable or refused the read.
+    """
+    return load_show(path)["document"]
 
 
 def owned(entry: Any) -> bool:
@@ -91,37 +75,44 @@ def owned(entry: Any) -> bool:
     return isinstance(declared, str) and declared.startswith(SHIM_PREFIX)
 
 
-def _model_providers(value: Any) -> list[str]:
-    """Return the provider names a model entry references."""
-    if isinstance(value, str):
-        return [value]
-    if not isinstance(value, dict):
-        return []
-    single = value.get("provider")
-    if isinstance(single, str):
-        return [single]
-    lanes = value.get("providers")
-    if isinstance(lanes, list):
-        return [
-            lane["name"]
-            for lane in lanes
-            if isinstance(lane, dict) and isinstance(lane.get("name"), str)
-        ]
-    return []
+def _model_references(references: Mapping[str, Any]) -> Mapping[str, list[str]]:
+    """Return the gateway's ``model_to_providers`` mapping."""
+    model_to_providers = references.get("model_to_providers")
+    if not isinstance(model_to_providers, Mapping):
+        raise ConfigError("the gateway did not return model_to_providers")
+    return model_to_providers
 
 
-def subset(document: dict[str, Any]) -> tuple[dict[str, Any], list[str], int]:
+def _show_parts(
+    show: Mapping[str, Any], references: Mapping[str, Any] | None
+) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    """Unpack a ``gateway config show --json`` object or a document + refs."""
+    document = show.get("document")
+    if isinstance(document, Mapping):
+        if references is None:
+            references = show.get("references")
+        return document, references if isinstance(references, Mapping) else {}
+    return show, references if isinstance(references, Mapping) else {}
+
+
+def subset(
+    show: Mapping[str, Any], references: Mapping[str, Any] | None = None
+) -> tuple[dict[str, Any], list[str], int]:
     """Return the ALCF-only view and what was left out.
+
+    *show* is the object ``gateway config show --json`` prints.  The model
+    references come from its ``references`` block, so lanes with
+    ``upstream_model`` and ``routing.rules`` targets count toward ownership.
 
     Returns:
         The subset, the names of foreign providers, and the number of models
         that mix owned and foreign providers (so they cannot be shown alone).
     """
+    document, references = _show_parts(show, references)
+    model_to_providers = _model_references(references)
     all_providers = document.get("providers")
     providers = {
-        name: entry
-        for name, entry in (all_providers or {}).items()
-        if owned(entry)
+        name: entry for name, entry in (all_providers or {}).items() if owned(entry)
     }
     foreign = [
         name for name, entry in (all_providers or {}).items() if not owned(entry)
@@ -129,7 +120,7 @@ def subset(document: dict[str, Any]) -> tuple[dict[str, Any], list[str], int]:
     models: dict[str, Any] = {}
     mixed = 0
     for name, value in (document.get("models") or {}).items():
-        referenced = _model_providers(value)
+        referenced = model_to_providers.get(name) or []
         if not referenced:
             continue
         if all(provider in providers for provider in referenced):
@@ -157,9 +148,15 @@ def subset(document: dict[str, Any]) -> tuple[dict[str, Any], list[str], int]:
 
 
 def merge_document(
-    existing: Mapping[str, Any], incoming: Mapping[str, Any]
+    existing: Mapping[str, Any],
+    incoming: Mapping[str, Any],
+    references: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Fold the ALCF entries into an existing gateway config.
+
+    *existing* may be the ``gateway config show --json`` object (whose
+    ``references`` decide which existing models another vendor owns) or a
+    bare document with *references* supplied separately.
 
     Returns:
         The merged document and the model names that were kept because they
@@ -169,7 +166,9 @@ def merge_document(
         ConfigError: A provider name collides with another vendor's entry or a
             section has the wrong shape.
     """
-    document = dict(existing)
+    existing_document, references = _show_parts(existing, references)
+    model_to_providers = _model_references(references) if references else {}
+    document = dict(existing_document)
     old_providers = document.get("providers")
     if old_providers is None:
         old_providers = {}
@@ -199,7 +198,7 @@ def merge_document(
     for name, value in (incoming.get("models") or {}).items():
         current = models.get(name)
         if current is not None:
-            referenced = _model_providers(current)
+            referenced = model_to_providers.get(name) or []
             if referenced and not all(ref in owned_names for ref in referenced):
                 skipped.append(name)
                 continue
@@ -255,8 +254,9 @@ def write_document(
     skipped: list[str] = []
     patch_version: Any = None
     if merged:
-        existing = load_document(path)
-        document, skipped = merge_document(existing, incoming)
+        show = load_show(path)
+        existing = show["document"]
+        document, skipped = merge_document(show, incoming)
         patch_version = existing.get("config_version")
     else:
         document = dict(incoming)
@@ -292,8 +292,6 @@ def write_document(
     except (RuntimeError, OSError) as exc:
         raise ConfigError(f"cannot write {path} through the gateway: {exc}") from exc
     if not result.get("ok"):
-        errors = result.get("errors") or [
-            str(result.get("error") or "apply failed")
-        ]
+        errors = result.get("errors") or [str(result.get("error") or "apply failed")]
         raise ConfigError("; ".join(errors))
     return merged, skipped

@@ -12,7 +12,6 @@ import argparse
 import asyncio
 import json
 import os
-import re
 import subprocess
 import sys
 import urllib.error
@@ -76,32 +75,29 @@ def provider_name(cluster: str) -> str:
     return f"alcf-{cluster}"
 
 
-def _auth_state_dir(provider: str, document: Mapping[str, Any] | None) -> Path:
-    """Return the record directory the gateway uses for *provider*.
-
-    The gateway resolves ``server.data_dir`` (``<ROOT>/data`` by default) and
-    appends ``shim-auth/<slug>``.  This mirrors that without importing the
-    gateway or core's private path module.
-    """
-    base: Path | None = None
-    if isinstance(document, Mapping):
-        server = document.get("server")
-        if isinstance(server, Mapping):
-            value = server.get("data_dir")
-            if isinstance(value, str) and value.strip():
-                base = Path(value).expanduser()
-    if base is None:
-        base = _config.default_config_path().parent / "data"
-    elif not base.is_absolute():
-        base = _config.default_config_path().parent / base
-    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", provider).lstrip(".") or "provider"
-    return base / "shim-auth" / slug
+def _auth_context(provider: str, show: Mapping[str, Any] | None) -> AuthContext:
+    """Build the exchange context from the gateway's ``provider_state``."""
+    state_dir: str | None = None
+    provider_state = show.get("provider_state") if isinstance(show, Mapping) else None
+    if isinstance(provider_state, Mapping):
+        entry = provider_state.get(provider)
+        if isinstance(entry, Mapping):
+            value = entry.get("auth_state_dir")
+            if isinstance(value, str):
+                state_dir = value
+    return AuthContext(provider=provider, state_dir=state_dir)
 
 
 def _load_config(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}
     return _config.load_document(path)
+
+
+def _load_show(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    return _config.load_show(path)
 
 
 def _configured_providers(document: Mapping[str, Any]) -> dict[str, str]:
@@ -195,19 +191,19 @@ def _get_json(url: str, token: str) -> Any:
 def fetch_models(
     cluster: str,
     provider: str | None = None,
-    document: Mapping[str, Any] | None = None,
+    show: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """Return the model ids *cluster* serves, signing the request with Globus.
+
+    The record directory comes from ``provider_state`` in
+    ``gateway config show --json``.
 
     Raises:
         NotSignedIn: No usable grant exists for this provider.
         CommandError: The catalogue could not be read.
     """
     name = provider or provider_name(cluster)
-    ctx = AuthContext(
-        provider=name,
-        state_dir=str(_auth_state_dir(name, document)),
-    )
+    ctx = _auth_context(name, show)
     exchange = AlcfGlobus()
     if exchange.needs_interactive_setup(ctx):
         raise NotSignedIn(
@@ -259,7 +255,7 @@ def _init_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output",
         "-o",
-        help=f"where to write (default: {_config.default_config_path()})",
+        help="where to write (default: the path `llm-rosetta gateway paths` reports)",
     )
     parser.add_argument(
         "--force",
@@ -279,15 +275,13 @@ def _cmd_init(argv: Sequence[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    destination = (
-        Path(args.output).expanduser()
-        if args.output
-        else _config.default_config_path()
-    )
     incoming = _build_document(clusters, assigned)
     try:
-        # With --force the old document is replaced, so it need not be readable.
-        document = {} if args.force else _load_config(destination)
+        destination = (
+            Path(args.output).expanduser()
+            if args.output
+            else _config.default_config_path()
+        )
         merged, skipped = _config.write_document(
             destination,
             incoming,
@@ -295,6 +289,7 @@ def _cmd_init(argv: Sequence[str] | None = None) -> int:
             generator="llm-rosetta alcf init",
             force=args.force,
         )
+        show = _config.load_show(destination)
     except (_config.ConfigError, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -313,12 +308,7 @@ def _cmd_init(argv: Sequence[str] | None = None) -> int:
         )
     signed_in = any(
         not AlcfGlobus().needs_interactive_setup(
-            AuthContext(
-                provider=provider_name(cluster),
-                state_dir=str(
-                    _auth_state_dir(provider_name(cluster), document)
-                ),
-            )
+            _auth_context(provider_name(cluster), show)
         )
         for cluster in clusters
     )
@@ -343,7 +333,7 @@ def _config_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "config",
         nargs="?",
-        help=f"config path (default: {_config.default_config_path()})",
+        help="config path (default: the path `llm-rosetta gateway paths` reports)",
     )
     parser.add_argument("--path", action="store_true", help="print the path and exit")
     parser.add_argument(
@@ -360,11 +350,15 @@ def _config_parser() -> argparse.ArgumentParser:
 def _cmd_config(argv: Sequence[str] | None = None) -> int:
     """Print, locate or edit the ALCF part of the gateway config."""
     args = _config_parser().parse_args(argv)
-    path = (
-        Path(args.config).expanduser()
-        if args.config
-        else _config.default_config_path()
-    )
+    try:
+        path = (
+            Path(args.config).expanduser()
+            if args.config
+            else _config.default_config_path()
+        )
+    except _config.ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
     if args.path:
         print(path)
@@ -378,12 +372,12 @@ def _cmd_config(argv: Sequence[str] | None = None) -> int:
         return 2
 
     try:
-        document = _config.load_document(path)
+        show = _config.load_show(path)
     except _config.ConfigError as exc:
         print(f"cannot read {path}: {exc}")
         return 2
 
-    view, foreign, mixed = _config.subset(document)
+    view, foreign, mixed = _config.subset(show)
 
     if args.edit:
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
@@ -444,14 +438,15 @@ def _cmd_login(argv: Sequence[str] | None = None) -> int:
     ``llm-rosetta gateway credential``.
     """
     args = _login_parser().parse_args(argv)
-    path = _config.default_config_path()
-    if not path.is_file():
-        print(
-            f"Sign-in failed: no config at {path}; run `llm-rosetta alcf init` first",
-            file=sys.stderr,
-        )
-        return 1
     try:
+        path = _config.default_config_path()
+        if not path.is_file():
+            print(
+                f"Sign-in failed: no config at {path}; "
+                "run `llm-rosetta alcf init` first",
+                file=sys.stderr,
+            )
+            return 1
         document = _load_config(path)
         name = _login_provider(args.provider, document)
         result = _gw_credential(name, path)
@@ -499,20 +494,19 @@ def _cmd_models(argv: Sequence[str] | None = None) -> int:
     """List the models each selected cluster serves."""
     args = _models_parser().parse_args(argv)
     try:
-        document = _load_config(_config.default_config_path())
+        show = _load_show(_config.default_config_path())
     except (_config.ConfigError, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    configured = _configured_providers(document)
+    document = show.get("document") if isinstance(show, Mapping) else None
+    configured = _configured_providers(document or {})
     clusters = list(dict.fromkeys(args.cluster)) if args.cluster else list(ORDER)
 
     result: dict[str, list[str]] = {}
     failed = False
     for cluster in clusters:
         try:
-            result[cluster] = fetch_models(
-                cluster, configured.get(cluster), document=document
-            )
+            result[cluster] = fetch_models(cluster, configured.get(cluster), show=show)
         except (NotSignedIn, CommandError) as exc:
             print(f"{cluster}: {exc}", file=sys.stderr)
             failed = True

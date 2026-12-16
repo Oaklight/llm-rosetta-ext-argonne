@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-import sys
 import urllib.error
 from pathlib import Path
 
@@ -202,18 +201,80 @@ def test_config_shows_only_the_alcf_part(tmp_path: Path, monkeypatch, capsys) ->
     assert "1 other provider(s) are not shown" in out
 
 
-def test_auth_state_dir_mirrors_the_gateway_layout(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
-    # An older core has no llm_rosetta.api.paths; the stdlib fallback applies.
-    monkeypatch.setitem(sys.modules, "llm_rosetta.api", None)
+def test_auth_context_reads_the_gateway_provider_state() -> None:
+    show = {
+        "provider_state": {
+            "alcf-metis": {"auth_state_dir": "/gateway/data/shim-auth/alcf-metis"},
+        }
+    }
+    ctx = commands._auth_context("alcf-metis", show)
+    assert ctx.provider == "alcf-metis"
+    assert ctx.state_dir == "/gateway/data/shim-auth/alcf-metis"
+    assert commands._auth_context("alcf-tara", show).state_dir is None
+    assert commands._auth_context("alcf-metis", {}).state_dir is None
 
-    assert commands._auth_state_dir("alcf-metis", {}) == (
-        tmp_path / "data" / "shim-auth" / "alcf-metis"
+
+def test_models_uses_provider_state_for_auth_context(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    show = {
+        "document": {
+            "providers": {
+                "alcf-metis": {"shim": "alcf_metis--chat_completions"},
+            }
+        },
+        "provider_state": {
+            "alcf-metis": {"auth_state_dir": "/gateway/state/alcf-metis"},
+        },
+    }
+    monkeypatch.setattr(commands, "_load_show", lambda path: show)
+    seen = []
+
+    class _Recording(_Exchange):
+        def needs_interactive_setup(self, ctx) -> bool:
+            seen.append(ctx)
+            return True
+
+    monkeypatch.setattr(commands, "AlcfGlobus", _Recording)
+
+    assert commands.models(["--cluster", "metis"]) == 2
+    assert [ctx.provider for ctx in seen] == ["alcf-metis"]
+    assert seen[0].state_dir == "/gateway/state/alcf-metis"
+    assert "alcf login" in capsys.readouterr().err
+
+
+def test_init_checks_sign_in_with_gateway_provider_state(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    monkeypatch.setattr(
+        commands._config,
+        "load_show",
+        lambda path: {
+            "document": {
+                "providers": {
+                    "alcf-metis": {"shim": "alcf_metis--chat_completions"},
+                }
+            },
+            "provider_state": {
+                "alcf-metis": {"auth_state_dir": "/gateway/state/alcf-metis"},
+            },
+        },
     )
-    relative = commands._auth_state_dir(
-        "a/b", {"server": {"data_dir": "custom"}}
-    )
-    assert relative == tmp_path / "custom" / "shim-auth" / "a_b"
+    seen = []
+
+    class _Recording(_Exchange):
+        def needs_interactive_setup(self, ctx) -> bool:
+            seen.append(ctx)
+            return True
+
+    monkeypatch.setattr(commands, "AlcfGlobus", _Recording)
+
+    assert commands.init(["--cluster", "metis"]) == 0
+    assert [ctx.provider for ctx in seen] == ["alcf-metis"]
+    assert seen[0].state_dir == "/gateway/state/alcf-metis"
+    assert "sign in with" in capsys.readouterr().err
 
 
 def test_config_edit_opens_the_shared_file(

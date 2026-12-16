@@ -38,6 +38,7 @@ EXISTING = """\
 }
 """
 
+
 def _jsonc(text: str) -> dict:
     """Parse the test's own JSONC fixture (trailing commas and comments)."""
     import re
@@ -50,6 +51,29 @@ def _jsonc(text: str) -> dict:
 
 _EXISTING = _jsonc(EXISTING)
 
+_REFERENCES = {
+    "model_to_providers": {
+        "only-alcf": ["alcf-metis"],
+        "only-openai": ["openai"],
+        "mixed": ["alcf-metis", "openai"],
+    },
+    "provider_to_models": {
+        "alcf-metis": ["only-alcf", "mixed"],
+        "openai": ["only-openai", "mixed"],
+    },
+    "model_lanes": {
+        "only-alcf": [{"provider": "alcf-metis", "upstream_model": None}],
+        "only-openai": [{"provider": "openai", "upstream_model": None}],
+        "mixed": [
+            {"provider": "alcf-metis", "upstream_model": None},
+            {"provider": "openai", "upstream_model": None},
+        ],
+    },
+    "routing_rules": {"only-alcf": [], "only-openai": [], "mixed": []},
+}
+
+_SHOW = {"document": _EXISTING, "references": _REFERENCES}
+
 INCOMING = {
     "providers": {"alcf-tara": {"shim": "alcf_tara--chat_completions"}},
     "models": {
@@ -60,9 +84,32 @@ INCOMING = {
 }
 
 
-def test_the_default_config_lives_at_the_root(tmp_path, monkeypatch):
+def test_the_default_config_comes_from_the_gateway_paths(tmp_path, monkeypatch):
     monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
     assert config.default_config_path() == tmp_path / "config.jsonc"
+
+
+def test_default_config_path_asks_the_gateway(monkeypatch, tmp_path: Path) -> None:
+    seen: list[str] = []
+
+    def fake_paths():
+        seen.append("paths")
+        return {"paths": {"root": str(tmp_path), "config": str(tmp_path / "c.jsonc")}}
+
+    monkeypatch.setattr(config, "_gw_paths", fake_paths)
+    assert config.default_config_path() == tmp_path / "c.jsonc"
+    assert seen == ["paths"]
+
+
+def test_default_config_path_reports_a_gateway_failure(
+    monkeypatch, tmp_path: Path
+) -> None:
+    def missing():
+        raise RuntimeError("gateway not installed")
+
+    monkeypatch.setattr(config, "_gw_paths", missing)
+    with pytest.raises(config.ConfigError, match="gateway not installed"):
+        config.default_config_path()
 
 
 def test_the_gateway_is_the_only_reader(monkeypatch, tmp_path: Path) -> None:
@@ -71,19 +118,19 @@ def test_the_gateway_is_the_only_reader(monkeypatch, tmp_path: Path) -> None:
 
     def fake_show(path, **_kw):
         seen["path"] = path
-        return {"document": _EXISTING}
+        return _SHOW
 
     monkeypatch.setattr(config, "_gw_show", fake_show)
     document = config.load_document(tmp_path / "config.jsonc")
     assert seen["path"] == tmp_path / "config.jsonc"
     assert set(document["providers"]) == {"alcf-metis", "openai"}
+    show = config.load_show(tmp_path / "config.jsonc")
+    assert show["references"]["model_to_providers"]["only-alcf"] == ["alcf-metis"]
 
 
 def test_subset_keeps_only_alcf_providers_and_models() -> None:
     # Build the document directly: the test is about the view, not the file.
-    import json
-
-    view, foreign, mixed = config.subset(_EXISTING)
+    view, foreign, mixed = config.subset(_SHOW)
     assert set(view["providers"]) == {"alcf-metis"}
     assert set(view["models"]) == {"only-alcf"}
     assert foreign == ["openai"]
@@ -91,12 +138,71 @@ def test_subset_keeps_only_alcf_providers_and_models() -> None:
     assert view["server"] == {"data_dir": "data"}
 
 
-def test_merge_preserves_other_vendors_and_the_server() -> None:
-    import json
+def test_subset_uses_gateway_references_for_upstream_lanes_and_routing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The gateway references decide ownership, including routing targets."""
+    from llm_rosetta_ext.alcf import gateway
 
-    merged, skipped = config.merge_document(
-        _EXISTING, INCOMING
+    monkeypatch.setenv("LLM_ROSETTA_HOME", str(tmp_path))
+    path = _write(
+        tmp_path,
+        """\
+{
+  "config_version": 6,
+  "providers": {
+    "alcf-metis": {"shim": "alcf_metis--chat_completions"},
+    "alcf-tara": {"shim": "alcf_tara--chat_completions"},
+    "openai": {
+      "shim": "chat_completions",
+      "base_url": "https://api.openai.com/v1",
+      "api_key": "sk-test"
+    }
+  },
+  "models": {
+    "upstream-lanes": {
+      "providers": [
+        {"name": "alcf-metis", "upstream_model": "meta/llama"},
+        {"name": "alcf-tara", "upstream_model": "tara-model"}
+      ]
+    },
+    "routing-owned": {
+      "provider": "alcf-metis",
+      "routing": {"rules": [{"pause": "alcf-tara"}]}
+    },
+    "routing-added": {
+      "provider": "openai",
+      "routing": {"rules": [{"use": "alcf-metis"}]}
+    },
+    "routing-paused": {
+      "provider": "alcf-metis",
+      "routing": {"rules": [{"pause": "openai"}]}
+    },
+    "foreign": "openai"
+  }
+}
+""",
     )
+
+    show = gateway.config_show(path)
+    view, foreign, mixed = config.subset(show)
+
+    assert set(view["models"]) == {"upstream-lanes", "routing-owned"}
+    assert view["models"]["upstream-lanes"] == {
+        "providers": [
+            {"name": "alcf-metis", "upstream_model": "meta/llama"},
+            {"name": "alcf-tara", "upstream_model": "tara-model"},
+        ]
+    }
+    assert view["models"]["routing-owned"]["routing"]["rules"] == [
+        {"pause": "alcf-tara"}
+    ]
+    assert foreign == ["openai"]
+    assert mixed == 2
+
+
+def test_merge_preserves_other_vendors_and_the_server() -> None:
+    merged, skipped = config.merge_document(_SHOW, INCOMING)
 
     assert set(merged["providers"]) == {"alcf-metis", "openai", "alcf-tara"}
     assert merged["server"]["port"] == 18765
@@ -105,6 +211,44 @@ def test_merge_preserves_other_vendors_and_the_server() -> None:
     assert "new" in merged["models"]
     assert merged["models"]["only-openai"] == "openai"
     assert skipped == ["only-openai"]
+
+
+def test_merge_uses_gateway_references_to_keep_a_routed_model() -> None:
+    """A model whose routing names a foreign provider stays the other vendor's."""
+    show = {
+        "document": {
+            "providers": {
+                "alcf-metis": {"shim": "alcf_metis--chat_completions"},
+                "openai": {"shim": "chat_completions"},
+            },
+            "models": {
+                "m": {
+                    "provider": "alcf-metis",
+                    "routing": {"rules": [{"use": "openai"}]},
+                }
+            },
+        },
+        "references": {
+            "model_to_providers": {"m": ["alcf-metis", "openai"]},
+            "provider_to_models": {
+                "alcf-metis": ["m"],
+                "openai": ["m"],
+            },
+            "model_lanes": {"m": [{"provider": "alcf-metis", "upstream_model": None}]},
+            "routing_rules": {
+                "m": [{"action": "use", "provider": "openai"}],
+            },
+        },
+    }
+    merged, skipped = config.merge_document(
+        show,
+        {
+            "providers": {"alcf-tara": {"shim": "alcf_tara--chat_completions"}},
+            "models": {"m": {"providers": [{"name": "alcf-tara"}]}},
+        },
+    )
+    assert skipped == ["m"]
+    assert merged["models"]["m"]["routing"]["rules"] == [{"use": "openai"}]
 
 
 def test_a_provider_name_owned_by_another_vendor_is_refused() -> None:
@@ -119,7 +263,7 @@ def test_write_document_sends_a_patch_to_the_gateway(monkeypatch, tmp_path: Path
     path = _write(tmp_path, EXISTING)
     patches: list[dict] = []
 
-    monkeypatch.setattr(config, "_gw_show", lambda p, **_kw: {"document": _EXISTING})
+    monkeypatch.setattr(config, "_gw_show", lambda p, **_kw: _SHOW)
     monkeypatch.setattr(config, "_gw_version", lambda: 6)
     monkeypatch.setattr(
         config,
@@ -212,7 +356,7 @@ def test_force_replaces_an_unreadable_existing_config(monkeypatch, tmp_path: Pat
 
 def test_a_gateway_refusal_becomes_a_config_error(monkeypatch, tmp_path: Path) -> None:
     path = _write(tmp_path, EXISTING)
-    monkeypatch.setattr(config, "_gw_show", lambda p, **_kw: {"document": _EXISTING})
+    monkeypatch.setattr(config, "_gw_show", lambda p, **_kw: _SHOW)
     monkeypatch.setattr(config, "_gw_version", lambda: 6)
     monkeypatch.setattr(
         config,
@@ -233,7 +377,7 @@ def test_gateway_failures_become_config_errors(monkeypatch, tmp_path: Path) -> N
     with pytest.raises(config.ConfigError, match="gateway not installed"):
         config.load_document(path)
 
-    monkeypatch.setattr(config, "_gw_show", lambda p, **_kw: {"document": _EXISTING})
+    monkeypatch.setattr(config, "_gw_show", lambda p, **_kw: _SHOW)
     monkeypatch.setattr(config, "_gw_apply", missing)
     with pytest.raises(config.ConfigError, match="gateway not installed"):
         config.write_document(path, INCOMING, source="test")
@@ -258,9 +402,8 @@ def test_a_real_gateway_apply_keeps_a_skipped_model_and_merges(
     assert skipped == ["only-openai"]
     shown = gateway.config_show(path)
     assert shown["migration_pending"] is False
-    document = shown["document"]
-    assert document["config_version"] == 6
-    assert document["models"]["only-openai"] == "openai"
-    assert "new" in document["models"]
-    assert "alcf-tara" in document["providers"]
-    assert "openai" in document["providers"]
+    assert shown["document"]["config_version"] == 6
+    assert shown["document"]["models"]["only-openai"] == "openai"
+    assert "new" in shown["document"]["models"]
+    assert "alcf-tara" in shown["document"]["providers"]
+    assert "openai" in shown["document"]["providers"]
