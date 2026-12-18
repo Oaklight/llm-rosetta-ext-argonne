@@ -1744,16 +1744,16 @@ def _main(argv: Sequence[str] | None) -> int:
                 # is idempotent (measured), so asking it costs one round trip
                 # and never a second Duo approval.
                 if previous != "alive":
-                    if tunnel.prober(config.bind, config.port):
+                    if any(tunnel.prober(b, config.port) for b in config.bind):
                         raise TunnelError(tunnel.port_conflict_message())
                     tunnel.auth()
                 owned = previous != "alive" or _owns_master(config)
                 try:
                     result = tunnel.start()
-                    if not tunnel.prober(config.bind, config.port):
+                    if not all(tunnel.prober(b, config.port) for b in config.bind):
                         raise TunnelError(
-                            f"forward reported success but nothing listens on "
-                            f"{config.bind}:{config.port}"
+                            f"forward reported success but not all binds listening: "
+                            f"{config.binds_display}"
                         )
                     _write_profile(config, owned=owned, forward=True)
                 except (TunnelError, OSError) as exc:
