@@ -278,13 +278,19 @@ is not asked for a tunnel.
 
 ### Where the socket lives, and how long it lasts
 
-Both come from your own SSH setup first. The CLI reads the effective
-configuration with `ssh -G`, so whatever you set globally is what gets used:
+The CLI reads the effective SSH configuration with `ssh -G`. For the lifetime,
+`--control-persist` takes precedence over `ARGO_TUNNEL_CONTROL_PERSIST`, then
+`ssh_config`, then the default:
 
 | | Your `ssh_config` sets it | You pass a flag / env | Neither |
 |---|---|---|---|
 | socket | `ControlPath` — used as given | `--state-dir` / `ARGO_TUNNEL_STATE_DIR`, or `--socket` / `ARGO_TUNNEL_SOCKET` for an exact path | `$XDG_CONFIG_HOME/llm-rosetta-gateway/tunnel/ssh-<hash>` (else `~/.config/…`) |
-| lifetime | `ControlPersist` — used as given | `--control-persist` / `ARGO_TUNNEL_CONTROL_PERSIST` | `8h` |
+| lifetime | `ControlPersist` — used unless overridden | `--control-persist` / `ARGO_TUNNEL_CONTROL_PERSIST` | `0` (indefinite) |
+
+`0` keeps the master alive indefinitely after its last session. Use `logout`
+to close it, or set a finite lifetime such as `--control-persist 8h`.
+An existing master keeps the lifetime it started with; restart it to apply a
+new setting. SSH or network disconnections can still end the master.
 
 ```bash
 llm-rosetta argo tunnel status --json   # "socket" tells you which one is in play
