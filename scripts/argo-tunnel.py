@@ -117,6 +117,33 @@ DEFAULT_HOST = "homes.cels.anl.gov"
 DEFAULT_PORT = 10801
 DEFAULT_BIND = "127.0.0.1"
 
+
+def _docker_gateway(network: str = "bridge") -> str:
+    """Resolve a Docker bridge network's gateway address."""
+    import subprocess as _sp
+    try:
+        done = _sp.run(
+            ["docker", "network", "inspect", network, "--format", "{{(index .IPAM.Config 0).Gateway}}"],
+            check=False, text=True, capture_output=True, stdin=_sp.DEVNULL, timeout=5,
+        )
+    except (OSError, _sp.TimeoutExpired) as exc:
+        raise TunnelError(f"cannot run docker to resolve --bind docker: {exc}") from exc
+    if done.returncode != 0:
+        raise TunnelError(f"docker network inspect {network!r} failed: {done.stderr.strip() or done.stdout.strip()}")
+    gw = done.stdout.strip()
+    if not gw:
+        raise TunnelError(f"docker network {network!r} has no gateway")
+    return gw
+
+
+def _resolve_bind(raw: str) -> str:
+    """Resolve a single --bind value: docker shortcuts or literal."""
+    if raw == "docker":
+        return _docker_gateway("bridge")
+    if raw.startswith("docker:"):
+        return _docker_gateway(raw[len("docker:"):])
+    return raw
+
 #: How long the master stays usable after the last multiplexed session ends.
 #: This is the interval the operator does not have to authenticate again.
 #: Only used when the operator's own ``ssh_config`` says nothing: a
@@ -276,6 +303,8 @@ def _write_profile(config: TunnelConfig, *, owned: bool, forward: bool) -> None:
     for key, value in values.items():
         if isinstance(value, Path):
             values[key] = str(value)
+        elif key == "bind" and isinstance(value, tuple):
+            values[key] = list(value)
     record = {
         "version": 1,
         "config": values,
@@ -335,15 +364,23 @@ def _saved_config(args: argparse.Namespace, config: TunnelConfig) -> TunnelConfi
         key: Path(value) if key in path_keys and value is not None else value
         for key, value in raw.items()
     }
+    if isinstance(values.get("bind"), str):
+        values["bind"] = (values["bind"],)
+    elif isinstance(values.get("bind"), list):
+        values["bind"] = tuple(values["bind"])
     values["socket_override"] = Path(profile["socket"])
     try:
         saved = TunnelConfig(**values)
     except (TypeError, KeyError, ValueError) as exc:
         raise TunnelError("invalid tunnel profile") from exc
     overrides = {}
-    for field in ("bind", "port", "control_persist"):
+    for field in ("port", "control_persist"):
         if hasattr(args, field):
             overrides[field] = getattr(args, field)
+    if hasattr(args, "bind"):
+        binds = getattr(args, "bind")
+        if binds is not None:
+            overrides["bind"] = tuple(_resolve_bind(b) for b in binds)
     return replace(saved, **overrides)
 
 
@@ -401,8 +438,8 @@ class TunnelConfig:
             ``~/.ssh/config``.  Read *through* by the generated file, so a
             stanza it defines still applies wherever this tool has not
             overridden a field.
-        bind: Address the SOCKS port listens on.  ``127.0.0.1`` unless a
-            container on the same host has to reach it.
+        bind: Addresses the SOCKS port listens on (one ``-D`` per entry).
+            ``("127.0.0.1",)`` unless a container on the same host has to reach it.
         port: TCP port of the SOCKS listener.
         control_path: The multiplexing socket, when one is named outright.
             ``None`` means "whatever the operator's ``ssh_config`` says, else
@@ -428,7 +465,7 @@ class TunnelConfig:
     key: Path | None = None
     config_file: Path | None = None
     socket_override: Path | None = None
-    bind: str = DEFAULT_BIND
+    bind: tuple[str, ...] = (DEFAULT_BIND,)
     port: int = DEFAULT_PORT
     control_path: Path | None = None
     control_persist: str | None = None
@@ -743,12 +780,27 @@ class TunnelConfig:
     @property
     def proxy_url(self) -> str:
         """The value an operator pastes into a provider's ``proxy`` field."""
-        return f"socks5://{self.bind}:{self.port}"
+        return f"socks5://{self.bind[0]}:{self.port}"
+
+    @property
+    def proxy_urls(self) -> list[str]:
+        """All proxy URLs, one per bind address."""
+        return [f"socks5://{b}:{self.port}" for b in self.bind]
 
     @property
     def forward_spec(self) -> str:
-        """The ``-D`` argument, in the form ssh expects."""
-        return f"{self.bind}:{self.port}"
+        """The ``-D`` argument for the first bind, in the form ssh expects."""
+        return f"{self.bind[0]}:{self.port}"
+
+    @property
+    def forward_specs(self) -> list[str]:
+        """All ``-D`` arguments, one per bind address."""
+        return [f"{b}:{self.port}" for b in self.bind]
+
+    @property
+    def binds_display(self) -> str:
+        """Human-readable bind list for messages."""
+        return ", ".join(f"{b}:{self.port}" for b in self.bind)
 
     # -- construction -------------------------------------------------------
 
@@ -783,7 +835,9 @@ class TunnelConfig:
         if user := get("ARGO_TUNNEL_USER"):
             config = replace(config, user=user)
         if bind := get("ARGO_TUNNEL_BIND"):
-            config = replace(config, bind=bind)
+            binds = tuple(_resolve_bind(b.strip()) for b in bind.split(",") if b.strip())
+            if binds:
+                config = replace(config, bind=binds)
         if port := get("ARGO_TUNNEL_PORT"):
             try:
                 config = replace(config, port=int(port))
@@ -1156,8 +1210,8 @@ class Tunnel:
 
     def port_conflict_message(self) -> str:
         """Say which port is taken, and by whom when the OS knows."""
-        owner = listener_owner(self.config.bind, self.config.port)
-        where = f"{self.config.bind}:{self.config.port}"
+        owner = listener_owner(self.config.bind[0], self.config.port)
+        where = f"{self.config.bind[0]}:{self.config.port}"
         if owner:
             return f"SOCKS port {where} is already in use by {owner}"
         return f"SOCKS port {where} is already in use"
@@ -1198,10 +1252,13 @@ class Tunnel:
             and record.get("socket") == str(self.config.socket)
             and record.get("forward")
         ):
-            if self.prober(self.config.bind, self.config.port):
+            if all(self.prober(b, self.config.port) for b in self.config.bind):
                 return TunnelState.FORWARDING
+            # If any bind is not listening, forward is not fully up.
+            if any(self.prober(b, self.config.port) for b in self.config.bind):
+                return TunnelState.IDLE
             return TunnelState.IDLE
-        if self.prober(self.config.bind, self.config.port):
+        if any(self.prober(b, self.config.port) for b in self.config.bind):
             return TunnelState.WEDGED  # An unowned listener is not our forward.
         return TunnelState.IDLE
 
@@ -1286,26 +1343,20 @@ class Tunnel:
                 f"no master connection on {self.config.socket}",
                 hint=f"run '{PROG} auth' first",
             )
-        argv = (
-            self._transport_args()
-            + self._forward_args()
-            + [
-                "-O",
-                "forward",
-                "-D",
-                self.config.forward_spec,
-                self.config.login,
-            ]
-        )
-        result = self.runner(argv)
-        if not result.ok:
-            # ``-O forward`` is idempotent: a master that already forwards this
-            # port answers success (measured).  So a bound port here is another
-            # process's, and naming it is more use than ssh's generic text.
-            if self.prober(self.config.bind, self.config.port):
-                raise TunnelError(self.port_conflict_message())
-            raise TunnelError(f"ssh could not add the forward: {result.output}")
-        return result
+        last_result = None
+        for spec in self.config.forward_specs:
+            argv = (
+                self._transport_args()
+                + self._forward_args()
+                + ["-O", "forward", "-D", spec, self.config.login]
+            )
+            result = self.runner(argv)
+            if not result.ok:
+                if self.prober(spec.split(":")[0], self.config.port):
+                    raise TunnelError(self.port_conflict_message())
+                raise TunnelError(f"ssh could not add the forward: {result.output}")
+            last_result = result
+        return last_result if last_result is not None else CommandResult(0, "forward already up")
 
     def stop(self) -> CommandResult:
         """Cancel the SOCKS forward and leave the master authenticated.
@@ -1329,17 +1380,14 @@ class Tunnel:
                 f"the control socket {self.config.socket} does not answer",
                 hint="inspect the socket and master; it will not be removed automatically",
             )
-        argv = self._transport_args() + [
-            "-O",
-            "cancel",
-            "-D",
-            self.config.forward_spec,
-            self.config.login,
-        ]
-        result = self.runner(argv)
-        if not result.ok:
-            raise TunnelError(f"ssh could not cancel the forward: {result.output}")
-        return result
+        last_result = None
+        for spec in self.config.forward_specs:
+            argv = self._transport_args() + ["-O", "cancel", "-D", spec, self.config.login]
+            result = self.runner(argv)
+            if not result.ok:
+                raise TunnelError(f"ssh could not cancel the forward: {result.output}")
+            last_result = result
+        return last_result if last_result is not None else CommandResult(0, "forward was not up")
 
     def logout(self) -> CommandResult:
         """Drop the master, and with it any forward on it.
@@ -1436,8 +1484,10 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     common.add_argument(
         "--bind",
+        action="append",
         default=argparse.SUPPRESS,
-        help=f"SOCKS bind address (default: {DEFAULT_BIND})",
+        metavar="ADDR",
+        help=f"SOCKS bind address (default: {DEFAULT_BIND}); use 'docker' for the Docker bridge gateway or 'docker:<network>' for a named network; repeat to listen on multiple addresses",
     )
     common.add_argument(
         "--port",
@@ -1524,6 +1574,16 @@ def _build_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="print the socks5:// URL for a provider config",
     )
+    sub.add_parser(
+        "monitor",
+        parents=[common],
+        help="re-add the forward if the master is alive but the forward dropped (never prompts for MFA)",
+    )
+    sub.add_parser(
+        "host-ip",
+        parents=[common],
+        help="print the Docker gateway address",
+    )
     return parser
 
 
@@ -1580,8 +1640,8 @@ def _config_from_args(args: argparse.Namespace) -> TunnelConfig:
         overrides["key"] = Path(key).expanduser()
     if config_file := getattr(args, "config", None):
         overrides["config_file"] = Path(config_file).expanduser()
-    if bind := getattr(args, "bind", None):
-        overrides["bind"] = bind
+    if (binds := getattr(args, "bind", None)) is not None:
+        overrides["bind"] = tuple(_resolve_bind(b) for b in binds)
     if (port := getattr(args, "port", None)) is not None:
         overrides["port"] = port
     if persist := getattr(args, "control_persist", None):
@@ -1722,6 +1782,45 @@ def _main(argv: Sequence[str] | None) -> int:
                     )
                 result = tunnel.logout()
                 _write_profile(config, owned=False, forward=False)
+            elif args.command == "monitor":
+                state = tunnel.status()
+                if state == TunnelState.FORWARDING:
+                    result = CommandResult(0, "forward already up")
+                elif state == TunnelState.IDLE:
+                    # Master alive, forward not fully up — re-add without MFA.
+                    result = tunnel.start()
+                    if not all(tunnel.prober(b, config.port) for b in config.bind):
+                        raise TunnelError(f"forward reported success but not all binds listening: {config.binds_display}")
+                    _write_profile(config, owned=_owns_master(config), forward=True)
+                elif state == TunnelState.ABSENT:
+                    raise TunnelError(
+                        f"no master on {config.socket} — manual re-auth required (MFA)",
+                        hint=f"run '{PROG} auth' to re-authenticate",
+                    )
+                elif state == TunnelState.WEDGED:
+                    raise TunnelError(tunnel.port_conflict_message())
+                else:
+                    raise TunnelError(f"unknown tunnel state: {state}")
+            elif args.command == "host-ip":
+                import json as _json
+                from pathlib import Path as _Path
+                # Resolve docker gateway: default bridge unless --bind names a network
+                network = "bridge"
+                if hasattr(args, "bind") and getattr(args, "bind"):
+                    for b in getattr(args, "bind"):
+                        if b.startswith("docker:"):
+                            network = b[len("docker:"):]
+                            break
+                try:
+                    ip = _docker_gateway(network)
+                except TunnelError as exc:
+                    print(f"error: {exc}", file=sys.stderr)
+                    return 1
+                if getattr(args, "json", False):
+                    print(_json.dumps({"network": network, "gateway": ip}))
+                else:
+                    print(ip)
+                return 0
             else:
                 result = actions[args.command]()
                 if args.command in ("start", "stop"):
