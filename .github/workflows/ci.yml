@@ -4,13 +4,13 @@ on:
   push:
     branches: [main]
 
-# llm-rosetta 0.14.x / 0.15.x is not on PyPI yet: install the development pair
-# from TestPyPI. When that pair ships on PyPI, drop the pre-release test index
-# and install from PyPI.
+# llm-rosetta 0.14.x is not on PyPI yet: install the development pair from
+# TestPyPI. When that pair ships on PyPI, drop the pre-release test index and
+# install from PyPI.
 env:
   CORE_INDEX: "https://test.pypi.org/simple/"
-  CORE_VERSION: "0.14.1.dev2"
-  GATEWAY_VERSION: "0.15.0.dev2"
+  CORE_VERSION: "0.14.1.dev3"
+  GATEWAY_VERSION: "0.14.1.dev3"
 
 jobs:
   layout:
