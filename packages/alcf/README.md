@@ -99,13 +99,13 @@ llm-rosetta discovers the extension through the `llm_rosetta.extensions` entry p
 ## Requirements
 
 - Python >= 3.10
-- `llm-rosetta >= 0.14.0.dev40` (the extension's own dependency; `llm-rosetta-gateway >= 0.15.0.dev2` requires `llm-rosetta >= 0.14.1.dev0`)
-- `llm-rosetta-gateway >= 0.15.0.dev2`: the `alcf init`, `alcf config`, `alcf login` and `alcf models` commands use its `gateway config`, `gateway paths` and `gateway credential` verbs
+- `llm-rosetta >= 0.14.0.dev40` (the extension's own dependency; `llm-rosetta-gateway >= 0.14.1.dev3` requires `llm-rosetta >= 0.14.1.dev0`)
+- `llm-rosetta-gateway >= 0.14.1.dev3`: the `alcf init`, `alcf config`, `alcf login` and `alcf models` commands use its `gateway config`, `gateway paths` and `gateway credential` verbs
 - No credential in the environment: the shipped exchange reads and renews the Globus grant in `~/.globus`, or the record under the gateway's data directory
 
 ## Tests
 
-The tests invoke the gateway CLI, so install `llm-rosetta-gateway >= 0.15.0.dev2` with a compatible `llm-rosetta` (`>= 0.14.1.dev0`, such as the pinned `0.14.1.dev2` / `0.15.0.dev2` dev pair) and keep `llm-rosetta` on `PATH`.
+The tests invoke the gateway CLI, so install `llm-rosetta-gateway >= 0.14.1.dev3` with a compatible `llm-rosetta` (`>= 0.14.1.dev0`, such as the pinned `0.14.1.dev3` / `0.14.1.dev3` dev pair) and keep `llm-rosetta` on `PATH`.
 
 ```bash
 python -m pytest packages/alcf/tests
