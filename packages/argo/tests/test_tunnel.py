@@ -537,6 +537,23 @@ def test_an_unowned_listener_is_never_taken_for_our_forward(tmp_path):
     assert tunnel.status() == TunnelState.WEDGED
 
 
+def test_a_failed_forward_probes_the_bind_it_tried(tmp_path):
+    config = replace(
+        TunnelConfig(user="u", bind=("127.0.0.1", "127.0.0.2"), state_dir=tmp_path),
+    )
+    probed = []
+    runner = FakeRunner(
+        [_alive_check(), CommandResult(0), CommandResult(SSH_FAILURE, "", "bind failed")]
+    )
+    tunnel = Tunnel(
+        config, runner=runner, prober=lambda bind, port: probed.append((bind, port)) or False
+    )
+    with pytest.raises(TunnelError) as caught:
+        tunnel.start()
+    assert "ssh could not add the forward" in str(caught.value)
+    assert probed[-1] == ("127.0.0.2", config.port)
+
+
 def test_start_without_a_master_tells_the_operator_what_to_run():
     with pytest.raises(TunnelError) as caught:
         _tunnel(FakeRunner([_absent_check()])).start()
