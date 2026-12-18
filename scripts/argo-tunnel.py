@@ -1344,7 +1344,7 @@ class Tunnel:
                 hint=f"run '{PROG} auth' first",
             )
         last_result = None
-        for spec in self.config.forward_specs:
+        for bind, spec in zip(self.config.bind, self.config.forward_specs):
             argv = (
                 self._transport_args()
                 + self._forward_args()
