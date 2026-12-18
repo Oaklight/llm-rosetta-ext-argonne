@@ -224,7 +224,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not isinstance(references, Mapping):
             raise _migrate.MigrationError(
                 f"the gateway returned no config references for {path}; "
-                "llm-rosetta-gateway >= 0.15.0.dev2 is required"
+                "llm-rosetta-gateway >= 0.14.1.dev3 is required"
             )
         view, foreign, mixed = subset(document, references)
     except (OSError, ValueError) as exc:
