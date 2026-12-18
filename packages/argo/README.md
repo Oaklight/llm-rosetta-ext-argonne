@@ -387,7 +387,7 @@ The defaults are the Argonne pair: `homes.cels.anl.gov` through
 
 - Python >= 3.10
 - `llm-rosetta >= 0.14.0.dev40`
-- `llm-rosetta-gateway >= 0.15.0.dev2` for `migrate`, `init` and `config` (they read `gateway config show --json` references, resolve the default config path through `gateway paths --json`, and write through `gateway config apply --json`)
+- `llm-rosetta-gateway >= 0.14.1.dev3` for `migrate`, `init` and `config` (they read `gateway config show --json` references, resolve the default config path through `gateway paths --json`, and write through `gateway config apply --json`)
 - `ARGO_API_KEY` in the environment at request time (or the provider entry's `api_key`: the ANL account name)
 - for the tunnel: `ssh` on `PATH`, and an SSH account that reaches `homes.cels.anl.gov` through `logins.cels.anl.gov`. `llm-rosetta` itself is not needed for the tunnel: `tunnel.py` imports the standard library only.
 
