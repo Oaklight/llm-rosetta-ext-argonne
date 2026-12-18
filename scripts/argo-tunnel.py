@@ -1352,7 +1352,7 @@ class Tunnel:
             )
             result = self.runner(argv)
             if not result.ok:
-                if self.prober(spec.split(":")[0], self.config.port):
+                if self.prober(bind, self.config.port):
                     raise TunnelError(self.port_conflict_message())
                 raise TunnelError(f"ssh could not add the forward: {result.output}")
             last_result = result
