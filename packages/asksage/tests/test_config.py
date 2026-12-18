@@ -219,7 +219,7 @@ def test_show_reports_a_gateway_without_references(
 
     err = capsys.readouterr().err
     assert "no config references" in err
-    assert "0.15.0.dev2" in err
+    assert "0.14.1.dev3" in err
 
 
 def test_edit_opens_the_shared_config(
