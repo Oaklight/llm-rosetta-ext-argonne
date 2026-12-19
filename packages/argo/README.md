@@ -271,9 +271,12 @@ is not asked for a tunnel.
 `auth` starts a detached supervisor process by default. Its loop checks the
 master every 30 seconds and re-adds the forward if the master is still
 authenticated but the forward dropped. It exits instead of prompting when the
-master is absent or wedged. Pass `--no-daemon` to `auth` to skip it. The
-supervisor log is `tunnel/supervisor.log` under the tunnel's data directory
-(`<state-dir>/tunnel/supervisor.log` when `--state-dir` is set).
+master is absent or wedged, and after three consecutive failed checks. Pass
+`--no-daemon` to `auth` to skip it. The supervisor log is
+`tunnel/supervisor.log` under the tunnel's data directory
+(`<state-dir>/tunnel/supervisor.log` when `--state-dir` is set). `stop` and
+`logout` verify a recorded supervisor's command line through `/proc` on Linux
+or `ps` on macOS/BSD; when neither can prove it, they refuse to signal the pid.
 
 `status --json` prints the same state as one object, for a launcher:
 
