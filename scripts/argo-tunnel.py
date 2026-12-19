@@ -1323,34 +1323,51 @@ class Runner(Protocol):
         """
 
 
+def _stop_process(process: subprocess.Popen[str]) -> None:
+    """Stop a child that outlived its command, without waiting forever."""
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
 def run_subprocess(argv: Sequence[str], *, interactive: bool = False) -> CommandResult:
     """Execute *argv* as the real :class:`Runner`.
 
     A timeout is reported as :data:`SSH_FAILURE` with a message on stderr, so
-    a hung control socket becomes a state rather than a hung CLI.
+    a hung control socket becomes a state rather than a hung CLI.  On Ctrl-C
+    the child is stopped first, so an interactive Duo prompt cannot leave an
+    ssh process behind when the CLI exits.
     """
     try:
-        completed = subprocess.run(
+        process = subprocess.Popen(
             list(argv),
-            check=False,
             text=True,
-            capture_output=not interactive,
+            stdout=None if interactive else subprocess.PIPE,
+            stderr=None if interactive else subprocess.PIPE,
             stdin=None if interactive else subprocess.DEVNULL,
-            timeout=None if interactive else CONTROL_PROBE_TIMEOUT,
         )
     except FileNotFoundError as exc:
         return CommandResult(SSH_FAILURE, "", f"cannot run {argv[0]}: {exc}")
+    try:
+        stdout, stderr = process.communicate(
+            timeout=None if interactive else CONTROL_PROBE_TIMEOUT
+        )
     except subprocess.TimeoutExpired:
+        _stop_process(process)
         return CommandResult(
             SSH_FAILURE,
             "",
             f"timed out after {CONTROL_PROBE_TIMEOUT:.0f}s waiting for {argv[0]}",
         )
-    return CommandResult(
-        completed.returncode,
-        completed.stdout or "",
-        completed.stderr or "",
-    )
+    except KeyboardInterrupt:
+        _stop_process(process)
+        raise
+    return CommandResult(process.returncode, stdout or "", stderr or "")
 
 
 #: ``ssh -G`` answers are cached per target: the resolution is a property of
@@ -2114,7 +2131,7 @@ def main(argv: Sequence[str] | None = None, *, prog: str | None = None) -> int:
 
     Returns:
         A process exit code: ``0`` success, ``1`` the operation did not
-        complete, ``2`` a usage error.
+        complete, ``2`` a usage error, ``130`` interrupted by Ctrl-C.
     """
     global PROG
     previous = PROG
@@ -2122,6 +2139,9 @@ def main(argv: Sequence[str] | None = None, *, prog: str | None = None) -> int:
         PROG = prog
     try:
         return _main(argv)
+    except KeyboardInterrupt:
+        print(f"{PROG}: interrupted", file=sys.stderr)
+        return 130
     finally:
         PROG = previous
 

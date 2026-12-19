@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 from dataclasses import replace
 from pathlib import Path
@@ -31,6 +32,7 @@ from llm_rosetta_ext.argo.tunnel import (
     _write_profile,
     main,
     probe_socks,
+    run_subprocess,
 )
 
 
@@ -381,8 +383,9 @@ def test_persist_cli_beats_environment_and_ssh_config(monkeypatch):
     monkeypatch.setenv("ARGO_TUNNEL_CONTROL_PERSIST", "2h")
     assert _config_from_args(_args("auth")).effective_control_persist() == "2h"
     assert (
-        _config_from_args(_args("auth", control_persist="1h"))
-        .effective_control_persist()
+        _config_from_args(
+            _args("auth", control_persist="1h")
+        ).effective_control_persist()
         == "1h"
     )
 
@@ -543,10 +546,16 @@ def test_a_failed_forward_probes_the_bind_it_tried(tmp_path):
     )
     probed = []
     runner = FakeRunner(
-        [_alive_check(), CommandResult(0), CommandResult(SSH_FAILURE, "", "bind failed")]
+        [
+            _alive_check(),
+            CommandResult(0),
+            CommandResult(SSH_FAILURE, "", "bind failed"),
+        ]
     )
     tunnel = Tunnel(
-        config, runner=runner, prober=lambda bind, port: probed.append((bind, port)) or False
+        config,
+        runner=runner,
+        prober=lambda bind, port: probed.append((bind, port)) or False,
     )
     with pytest.raises(TunnelError) as caught:
         tunnel.start()
@@ -781,3 +790,68 @@ def test_cli_prints_the_hint_on_a_refused_action(monkeypatch, capsys):
     assert main(["start"]) == 1
     err = capsys.readouterr().err
     assert "hint:" in err and "auth" in err
+
+
+class _FakeProcess:
+    """A Popen stand-in for the subprocess cancellation paths."""
+
+    def __init__(self, *, ignores_terminate: bool = False) -> None:
+        self.returncode: int | None = None
+        self.terminated = False
+        self.killed = False
+        self.ignores_terminate = ignores_terminate
+
+    def communicate(self, timeout=None):
+        raise KeyboardInterrupt
+
+    def poll(self) -> int | None:
+        if self.terminated and not self.ignores_terminate:
+            return self.returncode
+        return self.returncode
+
+    def terminate(self) -> None:
+        self.terminated = True
+        if not self.ignores_terminate:
+            self.returncode = -15
+
+    def wait(self, timeout=None) -> int:
+        if timeout is not None and self.ignores_terminate and not self.killed:
+            raise subprocess.TimeoutExpired("ssh", timeout)
+        return self.returncode if self.returncode is not None else -15
+
+    def kill(self) -> None:
+        self.killed = True
+        self.returncode = -9
+
+
+def test_run_subprocess_stops_the_child_on_interrupt(monkeypatch):
+    process = _FakeProcess()
+    monkeypatch.setattr(
+        "llm_rosetta_ext.argo.tunnel.subprocess.Popen", lambda *a, **k: process
+    )
+    with pytest.raises(KeyboardInterrupt):
+        run_subprocess(["ssh"])
+    assert process.terminated is True
+    assert process.killed is False
+
+
+def test_run_subprocess_kills_a_child_that_ignores_terminate(monkeypatch):
+    process = _FakeProcess(ignores_terminate=True)
+    monkeypatch.setattr(
+        "llm_rosetta_ext.argo.tunnel.subprocess.Popen", lambda *a, **k: process
+    )
+    with pytest.raises(KeyboardInterrupt):
+        run_subprocess(["ssh"])
+    assert process.terminated is True
+    assert process.killed is True
+
+
+def test_cli_turns_ctrl_c_into_a_clean_exit(monkeypatch, capsys):
+    def _interrupt(self):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("llm_rosetta_ext.argo.tunnel.Tunnel.master_state", _interrupt)
+    assert main(["auth", "someone"]) == 130
+    captured = capsys.readouterr()
+    assert "interrupted" in captured.err
+    assert "Traceback" not in captured.err
