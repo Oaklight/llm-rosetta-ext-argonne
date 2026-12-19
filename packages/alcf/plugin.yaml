@@ -1,7 +1,7 @@
 # One manifest per extension folder.  Draft schema: see AGENTS.md.
 id: alcf
 name: ALCF (Argonne Leadership Computing Facility)
-version: 0.6.0
+version: 0.6.1
 maturity: stable
 requires:
   surface: 1
