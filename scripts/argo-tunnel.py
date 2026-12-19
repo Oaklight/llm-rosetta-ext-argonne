@@ -72,18 +72,22 @@ list:
 from __future__ import annotations
 
 import argparse
+import errno
 import fcntl
 import hashlib
 import json
 import os
 import re
 import shlex
+import signal
 import socket
 import stat
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -174,6 +178,13 @@ _COMMANDS = frozenset({"auth", "start", "stop", "status", "logout", "proxy-url"}
 #: A wedged master is one that neither answers nor refuses.  Waiting longer
 #: only delays the message the operator needs.
 CONTROL_PROBE_TIMEOUT = 15.0
+
+#: How often the supervisor checks an authenticated master and re-adds a
+#: forward that disappeared while the master stayed alive.
+DEFAULT_SUPERVISOR_INTERVAL = 30.0
+
+#: How long `stop` / `logout` wait for the supervisor to exit.
+SUPERVISOR_STOP_TIMEOUT = 5.0
 
 
 def _ssh_quote(value: str) -> str:
@@ -327,6 +338,356 @@ def _owns_master(config: TunnelConfig) -> bool:
     if profile and profile.get("socket") == str(config.socket) and profile.get("owned"):
         return True
     return bool(master_processes(config.socket))
+
+
+# ---------------------------------------------------------------------------
+# Supervisor daemon
+# ---------------------------------------------------------------------------
+
+
+def _supervisor_path(config: TunnelConfig, name: str) -> Path:
+    """Where the per-installation supervisor files live."""
+    return config.data_dir / "tunnel" / name
+
+
+def _supervisor_log(config: TunnelConfig, message: str) -> None:
+    """Append one timestamped line to the private supervisor log."""
+    directory = config.data_dir / "tunnel"
+    _private_dir(directory)
+    path = directory / "supervisor.log"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_mode & 0o077
+        ):
+            raise TunnelError(f"unsafe supervisor log: {path}")
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        line = f"{stamp} [pid {os.getpid()}] {message}\n"
+        os.write(fd, line.encode("utf-8"))
+    finally:
+        os.close(fd)
+
+
+def _read_supervisor_record(config: TunnelConfig) -> dict[str, Any] | None:
+    """Read the supervisor pid record, or ``None`` when there is none."""
+    path = _supervisor_path(config, "supervisor.pid")
+    if not path.exists():
+        return None
+    info = path.lstat()
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.getuid()
+        or info.st_mode & 0o077
+    ):
+        raise TunnelError(f"unsafe supervisor pid file: {path}")
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(value, dict) or not isinstance(value.get("pid"), int):
+        return None
+    return value
+
+
+def _write_supervisor_record(config: TunnelConfig) -> None:
+    """Record this process as the live supervisor for *config*."""
+    directory = config.data_dir / "tunnel"
+    _private_dir(directory)
+    record = {
+        "version": 1,
+        "pid": os.getpid(),
+        "socket": str(config.socket),
+        "port": config.port,
+        "bind": list(config.bind),
+    }
+    _atomic_write(directory / "supervisor.pid", json.dumps(record) + "\n")
+
+
+def _clear_supervisor_record(config: TunnelConfig, *, pid: int | None = None) -> None:
+    """Remove the pid record, optionally only when it names *pid*."""
+    path = _supervisor_path(config, "supervisor.pid")
+    try:
+        record = _read_supervisor_record(config)
+    except TunnelError:
+        return
+    if record is None:
+        return
+    if pid is not None and record.get("pid") != pid:
+        return
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def _record_matches_config(record: dict[str, Any], config: TunnelConfig) -> bool:
+    """Whether a supervisor record watches the same tunnel as *config*."""
+    return (
+        record.get("socket") == str(config.socket)
+        and record.get("port") == config.port
+        and record.get("bind") == list(config.bind)
+    )
+
+
+def _pid_alive(pid: int) -> bool:
+    """Whether *pid* still exists."""
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _pid_is_supervisor(pid: int) -> bool:
+    """Whether *pid* looks like this module's hidden daemon mode."""
+    proc = Path("/proc") / str(pid) / "cmdline"
+    try:
+        raw = proc.read_bytes()
+    except FileNotFoundError:
+        return not Path("/proc").is_dir()
+    except OSError:
+        return True
+    if not raw:
+        return True
+    return b"--daemon-run" in raw.split(b"\0")
+
+
+def _live_supervisor_record(config: TunnelConfig) -> dict[str, Any] | None:
+    """The live supervisor record for this data directory, if any."""
+    record = _read_supervisor_record(config)
+    if record is None:
+        return None
+    pid = record.get("pid")
+    if not isinstance(pid, int) or not _pid_alive(pid) or not _pid_is_supervisor(pid):
+        return None
+    return record
+
+
+def _acquire_supervisor_lock(config: TunnelConfig) -> int | None:
+    """Take the supervisor lifetime lock, or return ``None`` if it is held."""
+    directory = config.data_dir / "tunnel"
+    _private_dir(directory)
+    path = directory / "supervisor.lock"
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_mode & 0o077
+        ):
+            raise TunnelError(f"unsafe supervisor lock: {path}")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno in (errno.EAGAIN, errno.EACCES):
+                os.close(fd)
+                return None
+            raise
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+    return fd
+
+
+def _program_argv_prefix() -> list[str]:
+    """How to re-invoke this same program for the hidden daemon mode."""
+    spec = globals().get("__spec__")
+    name = getattr(spec, "name", None) if spec is not None else None
+    if name and name != "__main__":
+        return [sys.executable, "-m", name]
+    return [sys.executable, str(Path(__file__).resolve())]
+
+
+def _launch_supervisor_process(config: TunnelConfig) -> int:
+    """Spawn a detached supervisor for *config* and return its pid."""
+    argv = _program_argv_prefix() + ["--daemon-run"]
+    if config.state_dir is not None:
+        argv += ["--state-dir", str(config.state_dir)]
+    directory = config.data_dir / "tunnel"
+    _private_dir(directory)
+    log_path = directory / "supervisor.log"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(log_path, flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_mode & 0o077
+        ):
+            raise TunnelError(f"unsafe supervisor log: {log_path}")
+        kwargs: dict[str, Any] = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": fd,
+            "stderr": subprocess.STDOUT,
+            "close_fds": True,
+        }
+        if sys.platform.startswith("win"):
+            kwargs["creationflags"] = getattr(
+                subprocess, "DETACHED_PROCESS", 0
+            ) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        else:
+            kwargs["start_new_session"] = True
+        process = subprocess.Popen(argv, **kwargs)
+    finally:
+        os.close(fd)
+    return process.pid
+
+
+def _start_supervisor(config: TunnelConfig) -> tuple[int, bool]:
+    """Ensure one supervisor watches *config*.
+
+    Returns:
+        ``(pid, started)``.  An existing supervisor for the same tunnel is
+        reused; one for a different tunnel is stopped first because the
+        installation has one supervisor lock.
+    """
+    existing = _live_supervisor_record(config)
+    if existing is not None:
+        if _record_matches_config(existing, config):
+            return int(existing["pid"]), False
+        _stop_supervisor(config)
+    return _launch_supervisor_process(config), True
+
+
+def _stop_supervisor(config: TunnelConfig) -> bool:
+    """Stop the live supervisor, if one is recorded."""
+    record = _live_supervisor_record(config)
+    if record is None:
+        _clear_supervisor_record(config)
+        return False
+    pid = int(record["pid"])
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        _clear_supervisor_record(config, pid=pid)
+        return False
+    deadline = time.monotonic() + SUPERVISOR_STOP_TIMEOUT
+    while time.monotonic() < deadline and _pid_alive(pid):
+        time.sleep(0.05)
+    if _pid_alive(pid):
+        try:
+            os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+        except ProcessLookupError:
+            pass
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline and _pid_alive(pid):
+            time.sleep(0.05)
+    if _pid_alive(pid):
+        raise TunnelError(
+            f"supervisor pid {pid} did not stop",
+            hint="inspect the process and stop it manually",
+        )
+    _clear_supervisor_record(config, pid=pid)
+    return True
+
+
+def _supervise(
+    config: TunnelConfig,
+    *,
+    tunnel: Tunnel | None = None,
+    interval: float = DEFAULT_SUPERVISOR_INTERVAL,
+    stop_event: threading.Event | None = None,
+    max_cycles: int | None = None,
+    logger: Any = None,
+) -> int:
+    """Watch the master and re-add the forward while the master stays alive.
+
+    Never runs interactive auth: an absent or wedged master ends the loop so
+    the operator re-authenticates instead of the daemon prompting into a log.
+    """
+    tunnel = tunnel or Tunnel(config)
+    stop_event = stop_event or threading.Event()
+    log = logger or (lambda message: _supervisor_log(config, message))
+    cycles = 0
+    while not stop_event.is_set():
+        try:
+            with _state_lock(_lock_directory(config)):
+                state = tunnel.status()
+                if state == TunnelState.FORWARDING:
+                    pass
+                elif state == TunnelState.IDLE:
+                    tunnel.start()
+                    if not all(tunnel.prober(b, config.port) for b in config.bind):
+                        raise TunnelError(
+                            "forward reported success but not all binds listening: "
+                            f"{config.binds_display}"
+                        )
+                    _write_profile(config, owned=_owns_master(config), forward=True)
+                    log(f"re-added forward on {config.binds_display}")
+                elif state == TunnelState.ABSENT:
+                    log("SSH master is absent; run auth to re-authenticate")
+                    return 1
+                elif state == TunnelState.WEDGED:
+                    log("tunnel is wedged; inspect the control socket and master")
+                    return 1
+                else:
+                    log(f"unknown tunnel state: {state!r}")
+                    return 1
+        except (TunnelError, OSError, ValueError) as exc:
+            log(f"check failed: {exc}")
+        cycles += 1
+        if max_cycles is not None and cycles >= max_cycles:
+            break
+        if stop_event.wait(interval):
+            break
+    return 0
+
+
+def _run_supervisor_daemon(config: TunnelConfig) -> int:
+    """Entry point of the hidden ``--daemon-run`` process."""
+    lock_fd = _acquire_supervisor_lock(config)
+    if lock_fd is None:
+        return 0
+    stop_event = threading.Event()
+
+    def _on_stop(_signum: int, _frame: Any) -> None:
+        stop_event.set()
+
+    previous: dict[int, Any] = {}
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            previous[sig] = signal.signal(sig, _on_stop)
+        except (ValueError, OSError):
+            pass
+    try:
+        _write_supervisor_record(config)
+        _supervisor_log(config, f"supervisor started for {config.socket}")
+        code = _supervise(config, stop_event=stop_event)
+        _supervisor_log(config, f"supervisor exiting (code {code})")
+        return code
+    except (TunnelError, OSError) as exc:
+        try:
+            _supervisor_log(config, f"supervisor failed: {exc}")
+        except (TunnelError, OSError):
+            pass
+        return 1
+    finally:
+        _clear_supervisor_record(config, pid=os.getpid())
+        for sig, handler in previous.items():
+            try:
+                signal.signal(sig, handler)
+            except (ValueError, OSError):
+                pass
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        finally:
+            os.close(lock_fd)
 
 
 def _saved_config(args: argparse.Namespace, config: TunnelConfig) -> TunnelConfig:
@@ -1523,6 +1884,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=argparse.SUPPRESS,
         help="report status as JSON instead of one line",
     )
+    common.add_argument(
+        "--no-daemon",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="after auth, do not start the background supervisor daemon",
+    )
 
     parser = argparse.ArgumentParser(
         prog=PROG,
@@ -1532,6 +1899,12 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
         epilog=epilog,
         parents=[common],
+    )
+    parser.add_argument(
+        "--daemon-run",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=argparse.SUPPRESS,
     )
 
     def _with_username(sub: argparse.ArgumentParser) -> argparse.ArgumentParser:
@@ -1573,16 +1946,6 @@ def _build_parser() -> argparse.ArgumentParser:
         "proxy-url",
         parents=[common],
         help="print the socks5:// URL for a provider config",
-    )
-    sub.add_parser(
-        "monitor",
-        parents=[common],
-        help="re-add the forward if the master is alive but the forward dropped (never prompts for MFA)",
-    )
-    sub.add_parser(
-        "host-ip",
-        parents=[common],
-        help="print the Docker gateway address",
     )
     return parser
 
@@ -1677,9 +2040,25 @@ def main(argv: Sequence[str] | None = None, *, prog: str | None = None) -> int:
         PROG = previous
 
 
+def _daemon_entry(args: argparse.Namespace) -> int:
+    """Resolve the saved profile and run the hidden supervisor process."""
+    try:
+        config = _saved_config(args, _config_from_args(args))
+        if _read_profile(config.data_dir) is None:
+            raise TunnelError("no tunnel profile; run auth first")
+        return _run_supervisor_daemon(config)
+    except (TunnelError, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        if isinstance(exc, TunnelError) and exc.hint:
+            print(f"hint: {exc.hint}", file=sys.stderr)
+        return 1
+
+
 def _main(argv: Sequence[str] | None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if getattr(args, "daemon_run", False):
+        return _daemon_entry(args)
     if not args.command:
         parser.print_help()
         return 2
@@ -1727,108 +2106,76 @@ def _main(argv: Sequence[str] | None) -> int:
         # A forwarding tunnel is the only state a caller can act on.
         return 0 if state == TunnelState.FORWARDING else 1
 
-    actions = {
-        "auth": tunnel.auth,
-        "start": tunnel.start,
-        "stop": tunnel.stop,
-        "logout": tunnel.logout,
-    }
+    supervisor_note: str | None = None
     try:
-        with _state_lock(_lock_directory(config)):
-            if args.command == "auth":
-                previous = tunnel.master_state()
-                if previous == TunnelState.WEDGED:
-                    raise TunnelError(
-                        "SSH control socket does not answer; inspect it manually"
-                    )
-                # Publishing a forward needs the master, and only a missing
-                # one needs the MFA prompt — so the port is checked first, and
-                # only for the case that would authenticate: an MFA spent on a
-                # connection that cannot publish is wasted.
-                #
-                # A master that does answer takes the same path whether or not
-                # this selection recorded the forward.  The record is keyed by
-                # socket, and changing ``--target`` or ``--config`` moves the
-                # socket while the forward stays where it is; ``ssh -O forward``
-                # is idempotent (measured), so asking it costs one round trip
-                # and never a second Duo approval.
-                if previous != "alive":
-                    if any(tunnel.prober(b, config.port) for b in config.bind):
-                        raise TunnelError(tunnel.port_conflict_message())
-                    tunnel.auth()
-                owned = previous != "alive" or _owns_master(config)
-                try:
-                    result = tunnel.start()
-                    if not all(tunnel.prober(b, config.port) for b in config.bind):
-                        raise TunnelError(
-                            f"forward reported success but not all binds listening: "
-                            f"{config.binds_display}"
-                        )
-                    _write_profile(config, owned=owned, forward=True)
-                except (TunnelError, OSError) as exc:
-                    if previous == TunnelState.ABSENT:
-                        try:
-                            tunnel.logout()
-                        except (TunnelError, OSError) as cleanup:
-                            raise TunnelError(
-                                f"{exc}; could not close the newly created SSH master: {cleanup}",
-                                hint=f"Inspect the master at {config.socket} manually.",
-                            ) from exc
-                    raise
-            elif args.command == "logout":
-                if not _owns_master(config):
-                    raise TunnelError(
-                        "refusing to exit an SSH master not created by argo-tunnel"
-                    )
+        if args.command == "logout":
+            if not _owns_master(config):
+                raise TunnelError(
+                    "refusing to exit an SSH master not created by argo-tunnel"
+                )
+            _stop_supervisor(config)
+            with _state_lock(_lock_directory(config)):
                 result = tunnel.logout()
                 _write_profile(config, owned=False, forward=False)
-            elif args.command == "monitor":
-                state = tunnel.status()
-                if state == TunnelState.FORWARDING:
-                    result = CommandResult(0, "forward already up")
-                elif state == TunnelState.IDLE:
-                    # Master alive, forward not fully up — re-add without MFA.
+        elif args.command == "stop":
+            _stop_supervisor(config)
+            with _state_lock(_lock_directory(config)):
+                result = tunnel.stop()
+                _write_profile(config, owned=_owns_master(config), forward=False)
+        else:
+            with _state_lock(_lock_directory(config)):
+                if args.command == "auth":
+                    previous = tunnel.master_state()
+                    if previous == TunnelState.WEDGED:
+                        raise TunnelError(
+                            "SSH control socket does not answer; inspect it manually"
+                        )
+                    # Publishing a forward needs the master, and only a missing
+                    # one needs the MFA prompt — so the port is checked first, and
+                    # only for the case that would authenticate: an MFA spent on a
+                    # connection that cannot publish is wasted.
+                    #
+                    # A master that does answer takes the same path whether or not
+                    # this selection recorded the forward.  The record is keyed by
+                    # socket, and changing ``--target`` or ``--config`` moves the
+                    # socket while the forward stays where it is; ``ssh -O forward``
+                    # is idempotent (measured), so asking it costs one round trip
+                    # and never a second Duo approval.
+                    if previous != "alive":
+                        if any(tunnel.prober(b, config.port) for b in config.bind):
+                            raise TunnelError(tunnel.port_conflict_message())
+                        tunnel.auth()
+                    owned = previous != "alive" or _owns_master(config)
+                    try:
+                        result = tunnel.start()
+                        if not all(
+                            tunnel.prober(b, config.port) for b in config.bind
+                        ):
+                            raise TunnelError(
+                                "forward reported success but not all binds listening: "
+                                f"{config.binds_display}"
+                            )
+                        _write_profile(config, owned=owned, forward=True)
+                    except (TunnelError, OSError) as exc:
+                        if previous == TunnelState.ABSENT:
+                            try:
+                                tunnel.logout()
+                            except (TunnelError, OSError) as cleanup:
+                                raise TunnelError(
+                                    f"{exc}; could not close the newly created SSH master: {cleanup}",
+                                    hint=f"Inspect the master at {config.socket} manually.",
+                                ) from exc
+                        raise
+                else:
                     result = tunnel.start()
-                    if not all(tunnel.prober(b, config.port) for b in config.bind):
-                        raise TunnelError(f"forward reported success but not all binds listening: {config.binds_display}")
                     _write_profile(config, owned=_owns_master(config), forward=True)
-                elif state == TunnelState.ABSENT:
-                    raise TunnelError(
-                        f"no master on {config.socket} — manual re-auth required (MFA)",
-                        hint=f"run '{PROG} auth' to re-authenticate",
-                    )
-                elif state == TunnelState.WEDGED:
-                    raise TunnelError(tunnel.port_conflict_message())
-                else:
-                    raise TunnelError(f"unknown tunnel state: {state}")
-            elif args.command == "host-ip":
-                import json as _json
-                from pathlib import Path as _Path
-                # Resolve docker gateway: default bridge unless --bind names a network
-                network = "bridge"
-                if hasattr(args, "bind") and getattr(args, "bind"):
-                    for b in getattr(args, "bind"):
-                        if b.startswith("docker:"):
-                            network = b[len("docker:"):]
-                            break
-                try:
-                    ip = _docker_gateway(network)
-                except TunnelError as exc:
-                    print(f"error: {exc}", file=sys.stderr)
-                    return 1
-                if getattr(args, "json", False):
-                    print(_json.dumps({"network": network, "gateway": ip}))
-                else:
-                    print(ip)
-                return 0
-            else:
-                result = actions[args.command]()
-                if args.command in ("start", "stop"):
-                    _write_profile(
-                        config,
-                        owned=_owns_master(config),
-                        forward=args.command == "start",
-                    )
+            if args.command == "auth" and not getattr(args, "no_daemon", False):
+                pid, started = _start_supervisor(config)
+                supervisor_note = (
+                    f"supervisor started (pid={pid})"
+                    if started
+                    else f"supervisor already running (pid={pid})"
+                )
     except (TunnelError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         if isinstance(exc, TunnelError) and exc.hint:
@@ -1836,6 +2183,8 @@ def _main(argv: Sequence[str] | None) -> int:
         return 1
     if result.stdout.strip():
         print(result.stdout.strip())
+    if supervisor_note:
+        print(supervisor_note)
     return 0
 
 

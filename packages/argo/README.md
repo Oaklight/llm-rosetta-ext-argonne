@@ -261,12 +261,19 @@ is not asked for a tunnel.
 
 | Command | Does | Prompts |
 |---|---|---|
-| `auth` | Opens the master connection (`ssh -M -N -f`), then adds the forward; reuses a live master without prompting; rolls back a master it created if the forward fails | yes, once |
+| `auth` | Opens the master connection (`ssh -M -N -f`), then adds the forward; reuses a live master without prompting; rolls back a master it created if the forward fails; starts the supervisor daemon unless `--no-daemon` is passed | yes, once |
 | `start` | Adds the forward to the running master (`ssh -O forward -D`); idempotent | no |
-| `stop` | Cancels the forward; the master stays authenticated | no |
+| `stop` | Stops the supervisor daemon, then cancels the forward; the master stays authenticated | no |
 | `status` | Prints `forwarding` / `idle` / `wedged` / `absent`; exit code 0 only for `forwarding` | no |
-| `logout` | Drops the master, and any forward on it | no |
+| `logout` | Stops the supervisor daemon, then drops the master and any forward on it | no |
 | `proxy-url` | Prints the URL to paste into a provider config | no |
+
+`auth` starts a detached supervisor process by default. Its loop checks the
+master every 30 seconds and re-adds the forward if the master is still
+authenticated but the forward dropped. It exits instead of prompting when the
+master is absent or wedged. Pass `--no-daemon` to `auth` to skip it. The
+supervisor log is `tunnel/supervisor.log` under the tunnel's data directory
+(`<state-dir>/tunnel/supervisor.log` when `--state-dir` is set).
 
 `status --json` prints the same state as one object, for a launcher:
 

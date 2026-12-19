@@ -236,7 +236,7 @@ def test_a_live_master_reuses_the_forward_under_a_new_selection(
             calls.append("start") or tunnel.CommandResult(0, "forward already up")
         ),
     )
-    assert tunnel.main(["--state-dir", str(tmp_path), "auth"]) == 0
+    assert tunnel.main(["--state-dir", str(tmp_path), "auth", "--no-daemon"]) == 0
     assert calls == ["start"]  # asked the master; never prompted
     record = tunnel._read_profile(tmp_path)
     assert record is not None
