@@ -31,7 +31,7 @@ python -m pytest -p no:cacheprovider packages/argo/tests packages/alcf/tests pac
 3. Merge to `main`, then run the *Release* workflow (Actions, *Run workflow*) with a tag such as `r2026.11.25`. It rebuilds every wheel from a clean copy, merges the previous release's `index.json` (so older versions stay installable) and uploads the wheels and the new `index.json` as one GitHub release.
 4. Users run `llm-rosetta ext install <id>` and `llm-rosetta ext update`; both read the latest release's `index.json` and check each wheel's sha256.
 
-`.github/workflows/release.yml` has not been run: the first release is the first test of it. CI and the release workflow install the pinned development pair from TestPyPI while the `llm-rosetta` / `llm-rosetta-gateway` 0.14.1 pair is unpublished (the `CORE_INDEX`, `CORE_VERSION` and `GATEWAY_VERSION` variables at the top of the workflows); when that pair ships on PyPI, drop the test index and use the released versions. `scripts/build_index.py --relative --out <dir>` builds the same wheels and index locally, which is also how to test a change to the builder. The old repositories published a shim archive to a `dist` branch from a `v<version>` tag; that mechanism is not carried over.
+CI and the release workflow install the published `llm-rosetta` / `llm-rosetta-gateway` 0.14.1 pair from PyPI (the `CORE_VERSION` and `GATEWAY_VERSION` variables at the top of the workflows). `scripts/build_index.py --relative --out <dir>` builds the same wheels and index locally, which is also how to test a change to the builder. The old repositories published a shim archive to a `dist` branch from a `v<version>` tag; that mechanism is not carried over.
 
 ## Where the live-verification notes are
 

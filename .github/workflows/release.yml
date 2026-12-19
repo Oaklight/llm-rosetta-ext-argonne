@@ -13,9 +13,8 @@ permissions:
   contents: write
 
 env:
-  CORE_INDEX: "https://test.pypi.org/simple/"
-  CORE_VERSION: "0.14.1.dev3"
-  GATEWAY_VERSION: "0.14.1.dev3"
+  CORE_VERSION: "0.14.1"
+  GATEWAY_VERSION: "0.14.1"
 
 jobs:
   release:
@@ -25,7 +24,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install --index-url "$CORE_INDEX" --extra-index-url https://pypi.org/simple/ "llm-rosetta==$CORE_VERSION" "llm-rosetta-gateway==$GATEWAY_VERSION"
+      - run: python -m pip install "llm-rosetta==$CORE_VERSION" "llm-rosetta-gateway==$GATEWAY_VERSION"
       - name: Check before publishing
         run: |
           python scripts/check_layout.py
