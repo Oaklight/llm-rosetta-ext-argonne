@@ -125,15 +125,29 @@ DEFAULT_BIND = "127.0.0.1"
 def _docker_gateway(network: str = "bridge") -> str:
     """Resolve a Docker bridge network's gateway address."""
     import subprocess as _sp
+
     try:
         done = _sp.run(
-            ["docker", "network", "inspect", network, "--format", "{{(index .IPAM.Config 0).Gateway}}"],
-            check=False, text=True, capture_output=True, stdin=_sp.DEVNULL, timeout=5,
+            [
+                "docker",
+                "network",
+                "inspect",
+                network,
+                "--format",
+                "{{(index .IPAM.Config 0).Gateway}}",
+            ],
+            check=False,
+            text=True,
+            capture_output=True,
+            stdin=_sp.DEVNULL,
+            timeout=5,
         )
     except (OSError, _sp.TimeoutExpired) as exc:
         raise TunnelError(f"cannot run docker to resolve --bind docker: {exc}") from exc
     if done.returncode != 0:
-        raise TunnelError(f"docker network inspect {network!r} failed: {done.stderr.strip() or done.stdout.strip()}")
+        raise TunnelError(
+            f"docker network inspect {network!r} failed: {done.stderr.strip() or done.stdout.strip()}"
+        )
     gw = done.stdout.strip()
     if not gw:
         raise TunnelError(f"docker network {network!r} has no gateway")
@@ -145,8 +159,9 @@ def _resolve_bind(raw: str) -> str:
     if raw == "docker":
         return _docker_gateway("bridge")
     if raw.startswith("docker:"):
-        return _docker_gateway(raw[len("docker:"):])
+        return _docker_gateway(raw[len("docker:") :])
     return raw
+
 
 #: How long the master stays usable after the last multiplexed session ends.
 #: This is the interval the operator does not have to authenticate again.
@@ -185,6 +200,10 @@ DEFAULT_SUPERVISOR_INTERVAL = 30.0
 
 #: How long `stop` / `logout` wait for the supervisor to exit.
 SUPERVISOR_STOP_TIMEOUT = 5.0
+
+#: Stop the supervisor after this many consecutive failed checks so a
+#: permanently unforwardable port does not retry forever.
+DEFAULT_SUPERVISOR_MAX_FAILURES = 3
 
 
 def _ssh_quote(value: str) -> str:
@@ -448,18 +467,59 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def _pid_is_supervisor(pid: int) -> bool:
-    """Whether *pid* looks like this module's hidden daemon mode."""
-    proc = Path("/proc") / str(pid) / "cmdline"
+def _process_argv(pid: int, proc_root: Path = Path("/proc")) -> list[str] | None:
+    """Read *pid*'s command line without assuming Linux procfs exists.
+
+    Linux reads ``<proc_root>/<pid>/cmdline``.  On systems without procfs
+    (macOS, BSD) it falls back to POSIX ``ps -p <pid> -o command=``.  Returns
+    ``None`` when neither reader can prove the command; callers must fail
+    closed rather than trust an unverified pid.
+    """
+    proc = proc_root / str(pid) / "cmdline"
     try:
         raw = proc.read_bytes()
     except FileNotFoundError:
-        return not Path("/proc").is_dir()
+        if proc_root.is_dir():
+            return None
     except OSError:
-        return True
-    if not raw:
-        return True
-    return b"--daemon-run" in raw.split(b"\0")
+        pass
+    else:
+        if not raw:
+            return []
+        return [part.decode("utf-8", "replace") for part in raw.split(b"\0") if part]
+    try:
+        done = subprocess.run(
+            ["ps", "-ww", "-p", str(pid), "-o", "command="],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    line = done.stdout.strip()
+    if not line:
+        return None
+    try:
+        return shlex.split(line)
+    except ValueError:
+        return line.split()
+
+
+def _pid_is_supervisor(pid: int, proc_root: Path = Path("/proc")) -> bool:
+    """Whether *pid* runs this module's hidden daemon mode.
+
+    Uses procfs when available and POSIX ``ps`` otherwise (macOS/BSD); if
+    neither succeeds it returns ``False`` so a stale or recycled pid is never
+    signalled.
+    """
+    argv = _process_argv(pid, proc_root)
+    if not argv:
+        return False
+    return "--daemon-run" in argv
 
 
 def _live_supervisor_record(config: TunnelConfig) -> dict[str, Any] | None:
@@ -604,16 +664,21 @@ def _supervise(
     interval: float = DEFAULT_SUPERVISOR_INTERVAL,
     stop_event: threading.Event | None = None,
     max_cycles: int | None = None,
+    max_failures: int = DEFAULT_SUPERVISOR_MAX_FAILURES,
     logger: Any = None,
 ) -> int:
     """Watch the master and re-add the forward while the master stays alive.
 
     Never runs interactive auth: an absent or wedged master ends the loop so
     the operator re-authenticates instead of the daemon prompting into a log.
+    A run of *max_failures* consecutive failed checks also ends the loop so a
+    permanently unforwardable port does not retry forever.
     """
     tunnel = tunnel or Tunnel(config)
     stop_event = stop_event or threading.Event()
     log = logger or (lambda message: _supervisor_log(config, message))
+    failure_limit = max(1, int(max_failures))
+    failures = 0
     cycles = 0
     while not stop_event.is_set():
         try:
@@ -640,7 +705,13 @@ def _supervise(
                     log(f"unknown tunnel state: {state!r}")
                     return 1
         except (TunnelError, OSError, ValueError) as exc:
-            log(f"check failed: {exc}")
+            failures += 1
+            log(f"check failed ({failures}/{failure_limit}): {exc}")
+            if failures >= failure_limit:
+                log(f"giving up after {failures} consecutive failures")
+                return 1
+        else:
+            failures = 0
         cycles += 1
         if max_cycles is not None and cycles >= max_cycles:
             break
@@ -1196,7 +1267,9 @@ class TunnelConfig:
         if user := get("ARGO_TUNNEL_USER"):
             config = replace(config, user=user)
         if bind := get("ARGO_TUNNEL_BIND"):
-            binds = tuple(_resolve_bind(b.strip()) for b in bind.split(",") if b.strip())
+            binds = tuple(
+                _resolve_bind(b.strip()) for b in bind.split(",") if b.strip()
+            )
             if binds:
                 config = replace(config, bind=binds)
         if port := get("ARGO_TUNNEL_PORT"):
@@ -1717,7 +1790,11 @@ class Tunnel:
                     raise TunnelError(self.port_conflict_message())
                 raise TunnelError(f"ssh could not add the forward: {result.output}")
             last_result = result
-        return last_result if last_result is not None else CommandResult(0, "forward already up")
+        return (
+            last_result
+            if last_result is not None
+            else CommandResult(0, "forward already up")
+        )
 
     def stop(self) -> CommandResult:
         """Cancel the SOCKS forward and leave the master authenticated.
@@ -1743,12 +1820,22 @@ class Tunnel:
             )
         last_result = None
         for spec in self.config.forward_specs:
-            argv = self._transport_args() + ["-O", "cancel", "-D", spec, self.config.login]
+            argv = self._transport_args() + [
+                "-O",
+                "cancel",
+                "-D",
+                spec,
+                self.config.login,
+            ]
             result = self.runner(argv)
             if not result.ok:
                 raise TunnelError(f"ssh could not cancel the forward: {result.output}")
             last_result = result
-        return last_result if last_result is not None else CommandResult(0, "forward was not up")
+        return (
+            last_result
+            if last_result is not None
+            else CommandResult(0, "forward was not up")
+        )
 
     def logout(self) -> CommandResult:
         """Drop the master, and with it any forward on it.
@@ -1993,8 +2080,7 @@ def _config_from_args(args: argparse.Namespace) -> TunnelConfig:
         raise TunnelError(
             f"{username!r} is a subcommand, not an account name",
             hint=(
-                f"run '{PROG} {username}'; "
-                f"to name an account, pass --user {username}"
+                f"run '{PROG} {username}'; to name an account, pass --user {username}"
             ),
         )
     if user := getattr(args, "user", None) or username:
@@ -2148,9 +2234,7 @@ def _main(argv: Sequence[str] | None) -> int:
                     owned = previous != "alive" or _owns_master(config)
                     try:
                         result = tunnel.start()
-                        if not all(
-                            tunnel.prober(b, config.port) for b in config.bind
-                        ):
+                        if not all(tunnel.prober(b, config.port) for b in config.bind):
                             raise TunnelError(
                                 "forward reported success but not all binds listening: "
                                 f"{config.binds_display}"
