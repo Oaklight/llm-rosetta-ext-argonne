@@ -25,7 +25,7 @@ package-dir = { "llm_rosetta_ext.alcf" = "." }
 packages = ["llm_rosetta_ext.alcf"]
 
 [tool.setuptools.package-data]
-"llm_rosetta_ext.alcf" = ["assets/alcf.svg", "metis/llm/provider.yaml", "metis/llm/transforms.py", "minerva/llm/provider.yaml", "minerva/llm/transforms.py", "tara/llm/provider.yaml", "tara/llm/transforms.py", "plugin.yaml", "provider.yaml", "sophia/llm/provider.yaml", "sophia/llm/transforms.py"]
+"llm_rosetta_ext.alcf" = ["README_en.md", "README_zh.md", "assets/alcf.svg", "metis/llm/provider.yaml", "metis/llm/transforms.py", "minerva/llm/provider.yaml", "minerva/llm/transforms.py", "tara/llm/provider.yaml", "tara/llm/transforms.py", "plugin.yaml", "provider.yaml", "sophia/llm/provider.yaml", "sophia/llm/transforms.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
