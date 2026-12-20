@@ -40,23 +40,38 @@ ID 在 release 的 `index.json` 里查找,该文件由 *Release* 工作流写出
 ## 目录结构
 
 ```
-README.md  HANDOVER.md  AGENTS.md  CONTRIBUTING.md
+README.md  README_en.md  README_zh.md  HANDOVER.md  AGENTS.md  CONTRIBUTING.md
 skills/                  给编码代理的指引(new-extension、review-extension)
-scripts/                 仓库级检查;argo-tunnel.py 是隧道生成的单文件副本
+scripts/                 仓库级检查;argo-tunnel.py 是隧道的单文件生成副本
 .github/workflows/       CI
 packages/
-  <id>/                  一个扩展
+  <id>/                  一个扩展;文件夹即包
     pyproject.toml       自己的名称和版本;可用 pip 安装
-    plugin.yaml          id、version、maturity、requires、provides
-    README.md            指向 README_en.md 的软链接
-    README_en.md  README_zh.md   英文和中文说明,互相链接
-    __init__.py          文件夹即包(导入为 llm_rosetta_ext.<id>)
-    provider.yaml        厂商清单;下面是各 shim lane
-    auth.py              凭据交换
+    plugin.yaml          id、name、version、maturity、requires、provides、summary(英/中)
+    README.md            指向 README_en.md 的符号链接
+    README_en.md  README_zh.md   中英文文档,互相链接
+    __init__.py          文件夹即包(导入名为 llm_rosetta_ext.<id>,PEP 420 命名空间包)
+    provider.yaml        厂商清单(connection、logo、group、group_label、fields)——永远不是 shim
+    <type>/              每种模型类型一个目录:llm/、embeddings/、rerank/、decisions/ …
+      provider.yaml      该类型唯一的 lane——如果后来出现第二个 lane,则移到:
+      <format>/          每种 wire 格式一个 lane 目录(chat_completions、messages、open_responses …)
+        provider.yaml    这个 lane
+        transforms.py    字段级转换(可选)
+    auth.py              可选的凭证交换(厂商根目录;叶子可覆盖)
+    quota.py             可选的额度探针 PROBES(厂商根目录或叶子)
+    model_utils.py       可选的共享模型列表助手(保留名)
+    transport/           可选的 lane 代码;transport/__init__.py 暴露 TRANSPORTS
     tests/
 ```
 
-一个扩展就是 `packages/<id>/` 下含有 `plugin.yaml` 的文件夹。扩展之间不互相导入。原来三个仓库(`llm-rosetta-shim-argo`、`-alcf`、`-asksage`)的历史都保留了:用 `git log --follow <file>` 查看。
+核心加载器强制的规则:
+
+1. 厂商目录永远不是 shim:它的 `provider.yaml` 是清单,lane 都在它下面。给它加 `name`/`model_type`/`format` 会让它变成叶子,下面的所有 lane 都会加载失败。
+2. 类型目录一定存在,即使该类型只有一个 lane(`llm/provider.yaml`)。只有当该类型出现第二个 lane 时才出现 `<format>/` 这一层;第一个 lane 会在第二个加入时移入 `<type>/<format>/`。`llm-rosetta ext new` 会自动完成这个移动。
+3. `auth.py` 和 `quota.py` 作为独立模块执行:只能用标准库,不能用相对导入。`transforms.py` 可以用相对导入。
+4. `llm_rosetta_ext` 是 PEP 420 命名空间:顶层不能有 `__init__.py`,扩展之间不互相导入——只用标准库和 `llm_rosetta.contracts.*`。
+
+一个扩展就是 `packages/<id>/` 下含有 `plugin.yaml` 的文件夹。`llm-rosetta ext new <id> --dest packages` 按此结构脚手架,`llm-rosetta ext check` 负责校验;两者读的是同一份模板(core 里的 `authoring/_ext_template` / `_shim_template`)。两个 README 通过顶部语言链接保持对应;扩展表格由 `scripts/gen_readme_table.py` 生成。三个旧仓库(`llm-rosetta-shim-argo`、`-alcf`、`-asksage`)的历史保留:用 `git log --follow <file>` 查看。
 
 ## 检查
 
