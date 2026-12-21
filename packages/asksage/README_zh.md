@@ -20,7 +20,7 @@
 
 `asksage--embeddings` 面向 asksage-proxy 手工添加在 `POST /server/openai/v1/embeddings` 的 embeddings lane(Oaklight/asksage-proxy PR #10),因此它的 base 与 chat lane 相同,都是 `/server/openai/v1` 根路径,它的 path 是 `/embeddings`。
 
-`asksage--messages` 面向 `/server/anthropic`。2026-11-06 对 ANL 部署的实测显示,该路径以 HTTP 200 应答,返回的是 OpenAI `chat.completion` 主体而不是 Messages 信封,因此 ANL provider 应使用 `asksage--chat_completions`,让网关把客户端的 Messages 请求转换到上游 chat lane。
+`asksage--messages` 面向 `/server/anthropic`。2026-11-06 对 ANL 部署的实测显示，该路径以 HTTP 200 应答，返回的是 OpenAI `chat.completion` 主体而不是 Messages 信封。响应格式因部署而异：Google 托管的 Claude 使用 Chat，生成的 Bedrock Claude 路由则要求 Anthropic 端点返回原生 Messages 信封。
 
 ### 模型发现
 
@@ -104,7 +104,11 @@ llm-rosetta asksage config  [--path|--show|--edit] [PATH]
 
 `init` 写入 AskSage provider,默认不含任何模型;用 `--models`(可重复)声明 id,或在管理面板中添加。它不再探测目录。传入 `--email` 可把账户邮箱写入每个 provider 的 `auth_fields`;token exchange 首先读取该字段,因此之后无需环境变量。
 
-`migrate` 把 `api_keys`(或已弃用的 `api_key`)映射为每个密钥一个 provider,把旧的权重保留在模型条目上,映射服务器 URL、主机、端口和超时,并把它们与本包的 `extensions.install` 声明一起合并到网关唯一的 `<ROOT>/config.jsonc`(权限 0600)中。其他厂商和模型会保留;合并时网关自身的 `server` 段也会保留,不存在单独的 AskSage 文件。全新的或 `--force` 的配置采用映射得到的主机、端口和超时。写出的配置是纯 JSON:合并会重写该文件,因此注释不会保留,`--print` 显示的带注释的头部也不会被存储。`--force` 会替换配置而不是合并。随后它会打印 `llm-rosetta-gateway` 命令,当旧文件带有 `cert_path` 时包含 `SSL_CERT_FILE`。模型列表来自旧的 `available_models.json` 缓存;没有它时,命令会发起一次免费的 `GET /models` 调用,除非给出 `--no-probe`。shim 的 token exchange 仍然需要账户邮箱:请在 provider 上设置 **Account email**(或 `ASKSAGE_TOKEN_EMAIL`),因为旧的 YAML 不带地址。
+`migrate` 把 `api_keys`(或已弃用的 `api_key`)映射为每个端点每把密钥一个 provider,把旧的权重保留在模型条目上,映射服务器 URL、主机、端口和超时,并把它们与本包的 `extensions.install` 声明一起合并到网关唯一的 `<ROOT>/config.jsonc`(权限 0600)中。其他厂商和模型会保留;合并时网关自身的 `server` 段也会保留,不存在单独的 AskSage 文件。全新的或 `--force` 的配置采用映射得到的主机、端口和超时。写出的配置是纯 JSON:合并会重写该文件,因此注释不会保留,`--print` 显示的带注释的头部也不会被存储。`--force` 会替换配置而不是合并。随后它会打印 `llm-rosetta-gateway` 命令,当旧文件带有 `cert_path` 时包含 `SSL_CERT_FILE`。模型列表来自旧的 `available_models.json` 缓存;没有它时,命令会发起一次免费的 `GET /models` 调用,除非给出 `--no-probe`。shim 的 token exchange 仍然需要账户邮箱:请在 provider 上设置 **Account email**(或 `ASKSAGE_TOKEN_EMAIL`),因为旧的 YAML 不带地址。
+
+`init` 和 `migrate` 按部署 ID 精确选择上游端点（见 `migrate.py` 的 `MODEL_LANES`）。表中的 GPT-6 和 `aws-bedrock-gemma-4-26b-a4b-gov` 使用 Responses，Gemini 聊天部署使用 Google Generate，Bedrock Claude 使用 Messages。Google 托管的 Claude 和未列出的 ID 仍走 Chat。每条路由适用于所有轮次，包括不带工具的普通对话。每个端点各自保留每把密钥及其权重；推理和 Google 模型目录均使用配置的服务器地址。
+
+路由选择不会修复非标准响应格式或流式传输。如果租户的 Claude 返回与端点不符的格式，或模型（如 `aws-bedrock-nova-lite-gov`）需要 `/server/query`，请继续使用适配器。
 
 `config` 打印该配置中属于 AskSage 的子集,`--path` 打印它所在的位置,`--edit` 在 `$EDITOR` 中打开共享配置。
 
