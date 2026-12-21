@@ -26,6 +26,7 @@ legacy                       gateway
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import re
 import sys
@@ -236,25 +237,34 @@ def probe_models(
     api_key: str,
     *,
     timeout: float = PROBE_TIMEOUT,
-    opener: Callable[..., Any] = urllib.request.urlopen,
+    opener: Callable[..., Any] | None = None,
 ) -> list[str]:
-    """List the upstream model ids once, without spending tokens."""
+    """List upstream model ids once; raise MigrationError if discovery fails."""
     url = f"{base_url.rstrip('/')}{CHAT_PATH}/models"
-    request = urllib.request.Request(
-        url,
-        headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
-    )
+    hint = "Use --no-probe to migrate without discovery."
+    if opener is None:
+        opener = urllib.request.urlopen
     try:
+        request = urllib.request.Request(
+            url,
+            headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
+        )
         with opener(request, timeout=timeout) as response:
             payload = json.loads(response.read())
-    except (OSError, ValueError, urllib.error.URLError):
-        return []
+    except urllib.error.HTTPError as exc:
+        raise MigrationError(f"model discovery failed (HTTP {exc.code}). {hint}") from None
+    except (OSError, ValueError, http.client.HTTPException):
+        # Exception text may contain the request URL, header values or body.
+        raise MigrationError(f"model discovery failed. {hint}") from None
     data = payload.get("data") if isinstance(payload, Mapping) else None
-    if not isinstance(data, list):
-        return []
-    return [
-        str(item["id"]) for item in data if isinstance(item, Mapping) and "id" in item
-    ]
+    if not isinstance(data, list) or not all(
+        isinstance(item, Mapping)
+        and isinstance(item.get("id"), str)
+        and item["id"].strip()
+        for item in data
+    ):
+        raise MigrationError(f"model discovery returned an invalid model list. {hint}")
+    return [item["id"] for item in data]
 
 
 # ---------------------------------------------------------------------------

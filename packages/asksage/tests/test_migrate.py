@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -20,6 +22,55 @@ def _document(path: Path) -> dict:
     lines = path.read_text(encoding="utf-8").splitlines()
     body = "\n".join(line for line in lines if not line.lstrip().startswith("//"))
     return json.loads(body)
+
+
+@pytest.mark.parametrize("ids", [[], ["fixture-model"]])
+def test_discovery_accepts_a_valid_model_list(tmp_path, monkeypatch, ids):
+    legacy = _legacy(tmp_path, ["api_key: fixture-key"])
+    out = tmp_path / "config.jsonc"
+    payload = json.dumps({"data": [{"id": model} for model in ids]}).encode()
+    monkeypatch.setattr(
+        migrate.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(payload)
+    )
+
+    assert migrate.main([str(legacy), "--output", str(out)]) == 0
+    assert _document(out)["models"] == {model: "asksage" for model in ids}
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        urllib.error.HTTPError("fixture-url", 401, "fixture-reason", {}, None),
+        urllib.error.URLError("fixture-reason"),
+        b"fixture-body",
+        b'{"error":"fixture-body"}',
+        b'{"data":[{"id":null}]}',
+    ],
+)
+def test_failed_discovery_preserves_config_and_redacts_details(
+    tmp_path, monkeypatch, capsys, response
+):
+    legacy = _legacy(
+        tmp_path,
+        ["api_key: fixture-key", "asksage_server_base_url: https://fixture-url.invalid"],
+    )
+    out = tmp_path / "config.jsonc"
+    out.write_text("existing config", encoding="utf-8")
+
+    def open_fixture(request, *, timeout):
+        if isinstance(response, Exception):
+            raise response
+        return io.BytesIO(response)
+
+    monkeypatch.setattr(migrate.urllib.request, "urlopen", open_fixture)
+    assert migrate.main([str(legacy), "--output", str(out), "--force"]) == 2
+    assert out.read_text(encoding="utf-8") == "existing config"
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "model discovery" in captured.err and "--no-probe" in captured.err
+    assert "fixture-" not in captured.err
+    if isinstance(response, urllib.error.HTTPError):
+        assert "HTTP 401" in captured.err
 
 
 def test_migrate_writes_one_provider_per_key_and_the_extension_install(
