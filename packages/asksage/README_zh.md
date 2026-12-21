@@ -15,8 +15,9 @@
 | `asksage--messages` | `llm` | `messages` |
 | `asksage--google_generate` | `llm` | `google_generate` |
 | `asksage--embeddings` | `embeddings` | `openai` |
+| `asksage_query--chat_completions` | `llm` | `chat_completions`（仅文本，原生 `/server/query`） |
 
-这五个 leaf 默认都指向 Argonne AskSage 部署 `https://api.asksage.anl.gov`,并保留该部署之下的 lane 根路径:`/server/openai/v1`、`/server/anthropic`、`/server/google/v1beta`。需要使用公共部署的 provider 可以覆盖 `base_url`;主机是凭据 exchange 的一部分,因此铸造过程会跟随该覆盖。
+各通道默认都指向 Argonne AskSage 部署 `https://api.asksage.anl.gov`。只有标准通道不能满足需要的模型才应显式映射到原生 query 通道；Gemini 仍走 Google 通道。query 使用相同的账户密钥和邮箱，拒绝非文本输入。需要使用公共部署的 provider 可以覆盖 `base_url`；凭据交换使用该主机。
 
 `asksage--embeddings` 面向 asksage-proxy 手工添加在 `POST /server/openai/v1/embeddings` 的 embeddings lane(Oaklight/asksage-proxy PR #10),因此它的 base 与 chat lane 相同,都是 `/server/openai/v1` 根路径,它的 path 是 `/embeddings`。
 

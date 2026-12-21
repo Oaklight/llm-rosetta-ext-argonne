@@ -15,12 +15,15 @@ The `asksage--*` shims left llm-rosetta core in 0.14.0 ([#666](https://github.co
 | `asksage--messages` | `llm` | `messages` |
 | `asksage--google_generate` | `llm` | `google_generate` |
 | `asksage--embeddings` | `embeddings` | `openai` |
+| `asksage_query--chat_completions` | `llm` | `chat_completions` (text-only native `/server/query`) |
 
-All five leaves default to the Argonne AskSage deployment,
+All leaves default to the Argonne AskSage deployment,
 `https://api.asksage.anl.gov`, and keep that deployment's lane root below it:
 `/server/openai/v1`, `/server/anthropic`, `/server/google/v1beta`. A provider
 that needs the public deployment can override `base_url`; the host is part of
 the credential exchange, so the mint follows the override.
+
+Map individual models to `asksage_query--chat_completions` when the standard lanes cannot serve them. On 2026-12-21, `aws-bedrock-nova-lite-gov` returned `Unsupported model` on both Chat and Responses at ANL, but returned a structured tool call on native query. The query lane uses the same account key and email as the other lanes. It buffers the upstream reply for streaming clients, rejects non-text inputs, and passes only structured tool calls to clients. Keep Gemini on `asksage--google_generate`.
 
 `asksage--embeddings` targets the embeddings lane asksage-proxy adds by hand at
 `POST /server/openai/v1/embeddings` (Oaklight/asksage-proxy PR #10), so its base
