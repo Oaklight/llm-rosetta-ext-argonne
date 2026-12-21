@@ -29,9 +29,10 @@ is the same `/server/openai/v1` root as the chat lane and its path is
 
 `asksage--messages` targets `/server/anthropic`.  Measured 2026-11-06 against
 the ANL deployment, that path answers HTTP 200 with an OpenAI `chat.completion`
-body rather than a Messages envelope, so an ANL provider should use
-`asksage--chat_completions` and let the gateway convert the client's Messages
-request into the upstream chat lane.
+body rather than the native Messages envelope observed on 2026-10-13. The
+lane declares `accepts_chat_response` so a gateway supporting that declaration
+reads either reply, including SSE, while sending a Messages request. Token
+counts use the upstream `/server/anthropic/v1/messages/count_tokens` endpoint.
 
 ### Model discovery
 
