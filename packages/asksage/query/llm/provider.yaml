@@ -7,3 +7,4 @@ connection:
   default_path: /query
   auth_header: x-access-tokens
   transport: asksage_query
+  models_path: /get-models?format=full

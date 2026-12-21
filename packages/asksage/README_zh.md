@@ -19,6 +19,8 @@
 
 各通道默认都指向 Argonne AskSage 部署 `https://api.asksage.anl.gov`。只有标准通道不能满足需要的模型才应显式映射到原生 query 通道；Gemini 仍走 Google 通道。query 使用相同的账户密钥和邮箱，拒绝非文本输入。需要使用公共部署的 provider 可以覆盖 `base_url`；凭据交换使用该主机。
 
+query 的 `base_url` 为部署的 `/server` 根路径，目录读取同源的 `/get-models?format=full`。可在 provider 设置 `"transport_options": {"persona": 1, "dataset": ["数据集名"], "limit_references": 1, "live": 0}`。`persona` 为正整数 ID（旧版部署也可用名称）；`dataset` 可为名称或名称列表；`limit_references` 为 0/1；`live` 为 0（关）、1（开）或 2（高级）。默认不指定 persona，不检索数据集，不联网。默认等待完整 JSON 后由网关输出 SSE；支持[新版原生协议](https://docs.asksage.ai/api-docs/redoc.html)的部署可设 `native_stream: true`，增量读取以 `@|@sep@|@` 分隔的 JSON 帧。该模式仅通过本地回环测试。Chat 响应使用上游 UUID 和 token 用量，`asksage` 字段保留引用和来源等元数据；带 URL 的引用映射为标准 Chat `annotations`；0.14.1 网关转换会丢弃顶层 `asksage` 字段，原始元数据仅保证在传输接口可用。此通道不支持文件、媒体输出或 `/query_with_file`。
+
 `asksage--embeddings` 面向 asksage-proxy 手工添加在 `POST /server/openai/v1/embeddings` 的 embeddings lane(Oaklight/asksage-proxy PR #10),因此它的 base 与 chat lane 相同,都是 `/server/openai/v1` 根路径,它的 path 是 `/embeddings`。
 
 `asksage--messages` 面向 `/server/anthropic`。2026-11-06 对 ANL 部署的实测显示,该路径以 HTTP 200 应答,返回的是 OpenAI `chat.completion` 主体而不是 Messages 信封,因此 ANL provider 应使用 `asksage--chat_completions`,让网关把客户端的 Messages 请求转换到上游 chat lane。

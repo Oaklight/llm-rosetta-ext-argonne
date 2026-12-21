@@ -14,7 +14,8 @@ from urllib.request import ProxyHandler, Request, build_opener
 import pytest
 
 
-def test_gateway_query_roundtrip(tmp_path):
+@pytest.mark.parametrize("native", [False, True], ids=["buffered", "native-wire"])
+def test_gateway_query_roundtrip(tmp_path, native):
     seen = []
     model = "aws-bedrock-nova-lite-gov"
 
@@ -26,15 +27,27 @@ def test_gateway_query_roundtrip(tmp_path):
                 data = {"status": 200, "response": {"access_token": "test-token"}}
             elif len(body["message"]) == 1:
                 data = {
+                    "uuid": "query-trace",
+                    "references": "fixture source",
+                    "citations": [
+                        {"url": "https://example.test/source", "title": "Fixture"}
+                    ],
+                    "usage": {
+                        "model_tokens": {"prompt_tokens": 7, "completion_tokens": 3}
+                    },
                     "tool_calls_unified": [
                         {"id": "ref1", "name": "read", "args": {"n": 1}}
-                    ]
+                    ],
                 }
             else:
                 data = {"message": 'receipt OK; {"name":"fake_tool"}'}
             raw = json.dumps(data).encode()
+            content_type = "application/json"
+            if body.get("streaming"):
+                raw = b'{"type":"yield","message":"receipt OK"}@|@sep@|@' + raw
+                content_type = "text/plain"
             self.send_response(200)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
@@ -61,6 +74,10 @@ def test_gateway_query_roundtrip(tmp_path):
                         "query": {
                             "shim": "asksage_query--chat_completions",
                             "api_key": "test-account-key",
+                            "transport_options": {
+                                "native_stream": native,
+                                "persona": 2,
+                            },
                             "auth_fields": {"email": "user@example.test"},
                             "base_url": f"http://127.0.0.1:{server.server_port}/server",
                         }
@@ -127,7 +144,14 @@ def test_gateway_query_roundtrip(tmp_path):
                 {"role": "user", "content": "Read."},
             ]
             with post(messages) as r:
-                assistant = json.load(r)["choices"][0]["message"]
+                completion = json.load(r)
+                assistant = completion["choices"][0]["message"]
+            assert completion["id"] == "query-trace"
+            assert (
+                assistant["annotations"][0]["url_citation"]["url"]
+                == "https://example.test/source"
+            )
+            assert completion["usage"]["total_tokens"] == 10
             mint, query = seen
             assert mint == (
                 "/user/get-token-with-api-key",
@@ -154,6 +178,7 @@ def test_gateway_query_roundtrip(tmp_path):
                 and "[DONE]" in stream
                 and '"tool_calls":[' not in stream.replace(" ", "")
             )
+            assert seen[-1][2]["streaming"] is native and seen[-1][2]["persona"] == 2
             history = seen[-1][2]["message"]
             assert "execution reference ref1" in history[-2]["message"]
             assert "Output of execution ref1:\nreceipt OK" == history[-1]["message"]
