@@ -8,6 +8,7 @@ fixture loads its shim tree into a clean registry.
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 import types
 from collections.abc import Callable, Iterator
@@ -16,6 +17,12 @@ from pathlib import Path
 import pytest
 from llm_rosetta.api import load_providers_from_dir, staging_registry
 from llm_rosetta.testing import restore_registry, snapshot_registry
+
+# The gateway localises its CLI errors from the process locale.  The tests
+# below assert the English wording, so pin an English locale regardless of the
+# developer's LANG (a zh_CN host otherwise fails three of them).
+os.environ.setdefault("LC_ALL", "C")
+os.environ.setdefault("LANG", "C")
 
 _PACKAGES = Path(__file__).resolve().parents[2]
 _FOLDER = _PACKAGES / "asksage"

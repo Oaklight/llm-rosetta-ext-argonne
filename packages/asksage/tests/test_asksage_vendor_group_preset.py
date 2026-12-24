@@ -84,3 +84,16 @@ def test_matching_is_exact_not_prefix(preset):
     for model in preset["model_routes"]:
         assert model != "google-gemini-4-neon-preview"
     assert "google-gemini-4-neon-preview" not in preset["model_routes"]
+
+
+def test_core_loader_accepts_the_shipped_preset():
+    """Run the real parser when this core has the preset contract (0.15+)."""
+    import llm_rosetta.api as api
+
+    describe = getattr(api, "describe_vendor_manifest", None)
+    if describe is None:
+        pytest.skip("this core predates the preset contract")
+    described = describe(_FOLDER)
+    if getattr(described, "provider_group", None) is None:
+        pytest.skip("this core predates the preset contract")
+    assert described.provider_group.vendor == "asksage"
