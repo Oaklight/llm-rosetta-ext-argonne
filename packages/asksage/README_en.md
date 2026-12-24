@@ -15,12 +15,21 @@ The `asksage--*` shims left llm-rosetta core in 0.14.0 ([#666](https://github.co
 | `asksage--messages` | `llm` | `messages` |
 | `asksage--google_generate` | `llm` | `google_generate` |
 | `asksage--embeddings` | `embeddings` | `openai` |
+| `asksage_query--chat_completions` | `llm` | `chat_completions` (text-only native `/server/query`) |
 
-All five leaves default to the Argonne AskSage deployment,
+All leaves default to the Argonne AskSage deployment,
 `https://api.asksage.anl.gov`, and keep that deployment's lane root below it:
 `/server/openai/v1`, `/server/anthropic`, `/server/google/v1beta`. A provider
 that needs the public deployment can override `base_url`; the host is part of
 the credential exchange, so the mint follows the override.
+
+Map individual models to `asksage_query--chat_completions` when the standard lanes cannot serve them. On 2026-12-21, `aws-bedrock-nova-lite-gov` returned `Unsupported model` on both Chat and Responses at ANL, but returned a structured tool call on native query. The query lane uses the same account key and email as the other lanes. It rejects non-text inputs and passes only structured tool calls to clients. Keep Gemini on `asksage--google_generate`.
+
+**Native query configuration.** Set `base_url` to the deployment's `/server` root. The query transport posts JSON to `/query` with the exchanged token and reads the same origin's `/get-models?format=full` catalogue. A catalogue entry does not guarantee text or tool support. For example, to use retrieval, set `"transport_options": {"persona": 1, "dataset": ["your-dataset"], "limit_references": 1, "live": 0}` on this provider. `persona` is a positive ID (or a legacy deployment's persona name); `dataset` is a name or a non-empty list of names; `limit_references` is 0 (no retrieval) or 1; `live` is 0 (off), 1 (on), or 2 (premium). Defaults are the deployment persona, `none`, 0 and 0. The client cannot override these provider settings in its Chat body. An explicit system prompt supersedes the persona prompt.
+
+**Streaming.** By default the transport waits for one JSON reply, then yields Chat chunks; the gateway serializes SSE and `[DONE]`. This is the path exercised by the ANL Nova fixture and the [legacy proxy](https://github.com/Oaklight/asksage-proxy/blob/v0.3.0/src/asksage_proxy/endpoints/chat.py). For deployments implementing the newer [Server API specification](https://docs.asksage.ai/api-docs/redoc.html), `"transport_options": {"native_stream": true}` opts streaming clients into its `text/plain` JSON frames separated by `@|@sep@|@`. Yield frames are forwarded before the final envelope; an upstream that replies with JSON instead is served buffered. The delimited mode has loopback coverage, not a live ANL verification.
+
+System/developer instructions travel separately from text turns. Tool invocations and results in history retain execution references; Nova uses `input_schema`, other query models use `parameters`. Tool-shaped prose stays prose. On Chat replies the vendor UUID is the completion ID when available, token counts are normalized when supplied, and native references, citations, sources, provenance, usage and status are available under `asksage` (finish chunk for streams). The transport maps URL-bearing citations to standard Chat `message.annotations`. Gateway 0.14.1 preserves standard fields but its normal conversion drops the top-level `asksage` object; raw references and provenance are available at the transport boundary, not guaranteed on the client wire. Files, media output and `/query_with_file` are outside this lane.
 
 `asksage--embeddings` targets the embeddings lane asksage-proxy adds by hand at
 `POST /server/openai/v1/embeddings` (Oaklight/asksage-proxy PR #10), so its base

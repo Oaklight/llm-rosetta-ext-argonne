@@ -73,7 +73,7 @@ def _owned(entry: Any) -> bool:
     if not isinstance(entry, dict):
         return False
     declared = entry.get("shim") or entry.get("type") or ""
-    return isinstance(declared, str) and declared.startswith(SHIM_PREFIX)
+    return isinstance(declared, str) and declared.startswith((SHIM_PREFIX, "asksage_query--"))
 
 
 def _clean_providers(value: Any) -> list[str]:

@@ -97,10 +97,13 @@ def _write(tmp_path: Path, text: str) -> Path:
     return path
 
 
+@pytest.mark.parametrize(
+    "shim", ["asksage--chat_completions", "asksage_query--chat_completions"]
+)
 def test_show_prints_only_the_asksage_part(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], shim: str
 ) -> None:
-    path = _write(tmp_path, SHARED)
+    path = _write(tmp_path, SHARED.replace("asksage--chat_completions", shim))
 
     assert config.main([str(path), "--show"]) == 0
 

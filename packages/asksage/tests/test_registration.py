@@ -12,6 +12,7 @@ from llm_rosetta.api import get_shim, load_providers_from_dir, staging_registry
 _PACKAGES = Path(__file__).resolve().parents[2]
 
 _SHIMS = {
+    "asksage_query--chat_completions": "chat_completions",
     "asksage--chat_completions": "chat_completions",
     "asksage--open_responses": "open_responses",
     "asksage--messages": "messages",

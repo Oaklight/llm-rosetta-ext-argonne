@@ -7,7 +7,8 @@ requires:
   surface: 1
   ir: 1
 provides:
-  shims: ["asksage--chat_completions", "asksage--google_generate", "asksage--messages", "asksage--open_responses", "asksage--embeddings"]
+  shims: ["asksage--chat_completions", "asksage--google_generate", "asksage--messages", "asksage--open_responses", "asksage--embeddings", "asksage_query--chat_completions"]
+  transports: ["asksage_query"]
   commands:
     init:
       en: "Create a gateway config for the AskSage lanes, interactively."

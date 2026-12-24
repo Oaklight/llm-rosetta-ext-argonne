@@ -1,0 +1,10 @@
+name: asksage_query--chat_completions
+display_name: Native query (text only)
+model_type: llm
+format: chat_completions
+connection:
+  base_url: https://api.asksage.anl.gov/server/
+  default_path: /query
+  auth_header: x-access-tokens
+  transport: asksage_query
+  models_path: /get-models?format=full
