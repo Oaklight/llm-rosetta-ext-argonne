@@ -1,0 +1,23 @@
+# Vendor group preset: one Argo account, three LLM channels and the
+# embeddings face, all sharing the credential declared in provider.yaml
+# (collected once on the group) and the SSH tunnel's token refresh.
+#
+# This file is separate from provider.yaml on purpose: a core that predates
+# the preset contract ignores an unrelated file, while an unknown key in the
+# vendor manifest would make it refuse every Argo leaf.
+#
+# Channel choice follows the lanes' own model lists, which classify by
+# `owned_by`: the chat lane excludes Anthropic, the messages lane keeps only
+# Anthropic, and the responses lane keeps only OpenAI.  Registering the group
+# and discovering its channels therefore binds every Claude model to messages
+# by construction — chat never lists it.  Do not add an implicit fallback from
+# messages to chat: a Claude model on chat is the wrong dialect, not a
+# recovery path.
+label: Argo (Argonne)
+default_channel: chat
+channels:
+  chat: argo--chat_completions
+  messages: argo--messages
+  responses: argo--open_responses
+typed_faces:
+  embeddings: argo--embeddings

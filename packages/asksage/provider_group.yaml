@@ -1,0 +1,62 @@
+# Vendor group preset: one AskSage account, four LLM channels and the
+# embeddings face sharing the key and account email declared in
+# provider.yaml, collected once on the group.
+#
+# This file is separate from provider.yaml on purpose: a core that predates
+# the preset contract ignores an unrelated file, while an unknown key in the
+# vendor manifest would make it refuse every AskSage leaf.
+#
+# `model_routes` is the exact deployment routing table measured on the
+# Argonne deployment and recorded in PR #62 (fix/asksage-generated-model-routes,
+# Peter Upton): listed GPT-6 and the Bedrock Gemma model use responses, the
+# listed Gemini chat models use google_generate, and the listed Bedrock Claude
+# models use messages.  Matching is by exact id only — a new deployment id
+# keeps the Chat default instead of being inferred from a prefix.  Unknown or
+# unlisted models use chat; nothing falls back across formats on a failure.
+#
+# Tenant-specific caveat (measured 2026-11-06 on the ANL messages path; see
+# llm/messages/provider.yaml): that path answered with an OpenAI
+# chat.completion envelope.  The routes above are the adapter's routing
+# evidence for the deployments it validated, not a claim that every tenant's
+# `/anthropic` path answers Messages.  A tenant whose messages lane returns
+# the mixed envelope should register group mode without the `messages`
+# channel (or point those models at `chat`) rather than rely on a hidden
+# conversion.
+#
+# Paths: each leaf's `base_url` (and the Google lane's `models_path`) carries
+# the ANL host default; a public or other tenant deployment overrides them on
+# the channel entry.  The preset does not compute tenant paths.
+label: AskSage
+default_channel: chat
+channels:
+  chat: asksage--chat_completions
+  responses: asksage--open_responses
+  google: asksage--google_generate
+  messages: asksage--messages
+typed_faces:
+  embeddings: asksage--embeddings
+model_routes:
+  gpt-6-astra: responses
+  gpt-6-luna: responses
+  gpt-6-sol: responses
+  gpt-6.1-sol: responses
+  gpt-6.1-terra: responses
+  gpt-6.2-astra: responses
+  gpt-6.2-sol: responses
+  aws-bedrock-gemma-4-26b-a4b-gov: responses
+  google-gemini-2.5-flash: google
+  google-gemini-2.5-pro: google
+  google-gemini-3.1-pro-com: google
+  google-gemini-3.5-flash-gov: google
+  google-gemini-3.7-flash: google
+  google-gemini-3.8-flash: google
+  google-gemini-4-argon: google
+  google-gemini-4-carbon: google
+  google-gemini-4-hydrogen: google
+  google-gemini-4-neon: google
+  aws-bedrock-claude-45-sonnet-gov: messages
+  aws-bedrock-claude-fable-5-1-gov: messages
+  aws-bedrock-claude-fable-5-2-gov: messages
+  aws-bedrock-claude-haiku-5-5-gov: messages
+  aws-bedrock-claude-opus-5-5-gov: messages
+  aws-bedrock-claude-sonnet-5-5-gov: messages
