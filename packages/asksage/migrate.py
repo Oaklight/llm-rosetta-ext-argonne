@@ -10,10 +10,10 @@ Mapping
 legacy                       gateway
 ===========================  ==================================================
 ``host`` / ``port``          ``server.host`` / ``server.port``
-``api_keys[].key``           one ``providers.<name>.api_key`` per key
+``api_keys[].key``           one ``providers.<name>.api_key`` per key and lane
 ``api_keys[].weight``        the provider's weight in every model entry
-``api_key`` (deprecated)     one ``providers.asksage`` entry
-``asksage_server_base_url``  ``base_url`` = ``<server>/openai/v1``
+``api_key`` (deprecated)     single key shared across the generated lanes
+``asksage_server_base_url``  lane roots below the configured server URL
 ``timeout_seconds``          ``server.upstream_timeout``
 ``available_models.json``    the ``models`` map (or one free probe)
 ===========================  ==================================================
@@ -44,10 +44,44 @@ from .gateway import config_apply as _gw_apply
 from .gateway import config_show as _gw_show
 from .gateway import paths as _gw_paths
 
-#: The AskSage shim the generated providers use.
+#: The default shim for deployments without an explicit lane.
 CHAT_SHIM = "asksage--chat_completions"
 #: Path appended to the legacy server base URL for the chat lane.
 CHAT_PATH = "/openai/v1"
+LANE_PATHS = {
+    "chat_completions": CHAT_PATH,
+    "open_responses": CHAT_PATH,
+    "google_generate": "/google/v1beta",
+    "messages": "/anthropic",
+}
+# AskSage hosts different deployments of the same model families. Do not
+# promote new ids (including image generators) just because a prefix matches.
+MODEL_LANES = {
+    "gpt-6-astra": "open_responses",
+    "gpt-6-luna": "open_responses",
+    "gpt-6-sol": "open_responses",
+    "gpt-6.1-sol": "open_responses",
+    "gpt-6.1-terra": "open_responses",
+    "gpt-6.2-astra": "open_responses",
+    "gpt-6.2-sol": "open_responses",
+    "aws-bedrock-gemma-4-26b-a4b-gov": "open_responses",
+    "google-gemini-2.5-flash": "google_generate",
+    "google-gemini-2.5-pro": "google_generate",
+    "google-gemini-3.1-pro-com": "google_generate",
+    "google-gemini-3.5-flash-gov": "google_generate",
+    "google-gemini-3.7-flash": "google_generate",
+    "google-gemini-3.8-flash": "google_generate",
+    "google-gemini-4-argon": "google_generate",
+    "google-gemini-4-carbon": "google_generate",
+    "google-gemini-4-hydrogen": "google_generate",
+    "google-gemini-4-neon": "google_generate",
+    "aws-bedrock-claude-45-sonnet-gov": "messages",
+    "aws-bedrock-claude-fable-5-1-gov": "messages",
+    "aws-bedrock-claude-fable-5-2-gov": "messages",
+    "aws-bedrock-claude-haiku-5-5-gov": "messages",
+    "aws-bedrock-claude-opus-5-5-gov": "messages",
+    "aws-bedrock-claude-sonnet-5-5-gov": "messages",
+}
 DEFAULT_SERVER_BASE_URL = "https://api.asksage.anl.gov/server"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 50733
@@ -186,14 +220,14 @@ def normalize_keys(legacy: Mapping[str, Any]) -> list[ApiKey]:
     return keys
 
 
-def provider_names(keys: Iterable[ApiKey]) -> list[str]:
+def provider_names(keys: Iterable[ApiKey], prefix: str = "asksage") -> list[str]:
     """Return one provider name per key, de-duplicated."""
     key_list = list(keys)
     if len(key_list) == 1:
-        return ["asksage"]
+        return [prefix]
     names: list[str] = []
     for key in key_list:
-        candidate = f"asksage-{key.name}"
+        candidate = f"{prefix}-{key.name}"
         if candidate in names:
             suffix = 2
             while f"{candidate}-{suffix}" in names:
@@ -294,24 +328,38 @@ def build_document(
 ) -> dict[str, Any]:
     """Return the gateway config for one legacy AskSage document."""
     keys = normalize_keys(legacy)
-    names = provider_names(keys)
     base = server_base_url(legacy)
     email = str(legacy.get("email") or "").strip()
+    # Keep the legacy Chat providers even when init declares no models.
+    by_lane: dict[str, list[str]] = {"chat_completions": []}
+    for model in model_ids:
+        by_lane.setdefault(MODEL_LANES.get(model, "chat_completions"), []).append(model)
+
     providers: dict[str, Any] = {}
-    for name, api_key in zip(names, keys):
-        entry: dict[str, Any] = {
-            "shim": CHAT_SHIM,
-            "base_url": base + CHAT_PATH,
-            "api_key": api_key.key,
-        }
-        if email:
-            entry["auth_fields"] = {"email": email}
-        providers[name] = entry
+    models: dict[str, Any] = {}
+    weights = [key.weight for key in keys]
+    for lane, ids in by_lane.items():
+        # Chat names start with 'asksage-' (or are just 'asksage'). A dot
+        # before the lane keeps generated names disjoint from all key labels.
+        prefix = "asksage" if lane == "chat_completions" else f"asksage.{lane}"
+        lane_names = provider_names(keys, prefix)
+        for name, api_key in zip(lane_names, keys):
+            entry: dict[str, Any] = {
+                "shim": f"asksage--{lane}",
+                "base_url": base + LANE_PATHS[lane],
+                "api_key": api_key.key,
+            }
+            if email:
+                entry["auth_fields"] = {"email": email}
+            if lane == "google_generate":
+                entry["models_path"] = base + "/get-models?format=full"
+            providers[name] = entry
+        models.update(_models(ids, lane_names, weights))
     return {
         "config_version": CONFIG_VERSION,
         "extensions": EXTENSIONS,
         "providers": providers,
-        "models": _models(model_ids, names, [key.weight for key in keys]),
+        "models": models,
         "server": {
             "host": str(legacy.get("host") or DEFAULT_HOST),
             "port": _port(legacy.get("port")),
