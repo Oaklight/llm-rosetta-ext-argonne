@@ -188,6 +188,8 @@ one free `GET /models` call unless `--no-probe` is given. The shims' token
 exchange still needs the account email: set **Account email** on the provider
 (or `ASKSAGE_TOKEN_EMAIL`), because the legacy YAML carries no address.
 
+A valid empty model list is accepted. If discovery fails, migration exits before writing the config. Check connectivity, CA trust and credentials, or pass `--no-probe` to migrate offline.
+
 `config` prints the AskSage subset of that config, `--path` prints where it
 lives, and `--edit` opens the shared config in `$EDITOR`.
 
