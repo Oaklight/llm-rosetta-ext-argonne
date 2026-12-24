@@ -10,6 +10,8 @@ References:
 
 from llm_rosetta.contracts.transform import rename_field
 
+from ...inference import inference_error as inference_error
+
 post_ir_transforms = (rename_field("max_tokens", "max_completion_tokens"),)
 pre_ir_transforms = ()
 ir_transforms = ()
