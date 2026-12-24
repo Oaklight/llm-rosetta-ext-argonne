@@ -38,15 +38,25 @@ def _run(
 
 
 def _payload(text: str) -> dict[str, Any] | None:
-    """Parse a JSON object from command output, or ``None``."""
+    """Parse a JSON object from command output, or ``None``.
+
+    A log line written before the object (the gateway logs migration steps to
+    stderr) must not hide the envelope: try the whole text, then the text from
+    its first ``{``.
+    """
     stripped = text.strip()
-    if not stripped.startswith("{"):
-        return None
-    try:
-        data = json.loads(stripped)
-    except ValueError:
-        return None
-    return data if isinstance(data, dict) else None
+    candidates = [stripped]
+    brace = stripped.find("{")
+    if brace > 0:
+        candidates.append(stripped[brace:])
+    for candidate in candidates:
+        try:
+            data = json.loads(candidate)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
 
 
 def _error_text(

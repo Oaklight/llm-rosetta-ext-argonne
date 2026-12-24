@@ -61,3 +61,16 @@ def test_claude_is_messages_only():
 def test_no_implicit_route_table(preset):
     """Argo routes by the lanes' own lists, never by a copied id table."""
     assert preset.get("model_routes") in (None, {})
+
+
+def test_core_loader_accepts_the_shipped_preset():
+    """Run the real parser when this core has the preset contract (0.15+)."""
+    import llm_rosetta.api as api
+
+    describe = getattr(api, "describe_vendor_manifest", None)
+    if describe is None:
+        pytest.skip("this core predates the preset contract")
+    described = describe(_FOLDER)
+    if getattr(described, "provider_group", None) is None:
+        pytest.skip("this core predates the preset contract")
+    assert described.provider_group.vendor == "argo"
