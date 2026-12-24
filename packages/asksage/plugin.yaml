@@ -1,7 +1,7 @@
 # One manifest per extension folder.  Draft schema: see AGENTS.md.
 id: asksage
 name: AskSage
-version: 0.6.1
+version: 0.6.2
 maturity: beta
 requires:
   surface: 1
