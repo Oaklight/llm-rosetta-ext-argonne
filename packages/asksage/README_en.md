@@ -29,9 +29,9 @@ is the same `/server/openai/v1` root as the chat lane and its path is
 
 `asksage--messages` targets `/server/anthropic`.  Measured 2026-11-06 against
 the ANL deployment, that path answers HTTP 200 with an OpenAI `chat.completion`
-body rather than a Messages envelope, so an ANL provider should use
-`asksage--chat_completions` and let the gateway convert the client's Messages
-request into the upstream chat lane.
+body rather than a Messages envelope. The response shape depends on the
+deployment: use the Chat lane for Google-hosted Claude. The generated Bedrock
+Claude routes expect a native Messages envelope on the Anthropic endpoint.
 
 ### Model discovery
 
@@ -172,7 +172,11 @@ catalogue. Pass `--email` to write the account email into each provider's
 `auth_fields`; the token exchange reads that field first, so no environment
 variable is then needed.
 
-`migrate` maps `api_keys` (or the deprecated `api_key`) to one provider per key,
+`init` and `migrate` select the upstream lane by exact deployment ID (see `MODEL_LANES` in `migrate.py`). Listed GPT-6 deployments and `aws-bedrock-gemma-4-26b-a4b-gov` use Responses, listed Gemini chat deployments use Google Generate, and listed Bedrock Claude deployments use Messages. Google-hosted Claude and unlisted IDs keep Chat. Each mapping applies to all turns, including plain GPT-6 chat. The configured server URL is used for inference and Google model discovery.
+
+These mappings select endpoints; they do not adapt a nonstandard response envelope or repair upstream streaming. On tenants where Claude returns the wrong envelope for its lane, keep using the working adapter. Models such as `aws-bedrock-nova-lite-gov` that need `/server/query` also still require an adapter; a generated Chat entry does not establish support.
+
+`migrate` maps `api_keys` (or the deprecated `api_key`) to one provider per key per lane,
 keeps the legacy weights on the model entries, maps the server URL, host, port
 and timeout, and merges them with the `extensions.install` declaration for this
 package into the gateway's single `<ROOT>/config.jsonc` (mode 0600). Other

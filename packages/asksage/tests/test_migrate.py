@@ -130,6 +130,46 @@ def test_a_single_key_uses_the_plain_provider_name(tmp_path: Path) -> None:
     assert list(_document(out)["providers"]) == ["asksage"]
 
 
+def test_deployment_routes_keep_keys_weights_and_tenant(tmp_path: Path) -> None:
+    base = "https://tenant.example:8443/custom/server"
+    legacy = {
+        "asksage_server_base_url": base + "/",
+        "api_keys": [
+            {"name": "primary", "key": "one", "weight": 7},
+            {"name": "primary-open_responses", "key": "two", "weight": 2},
+        ],
+        "email": "operator@example.test",
+    }
+    expected = {
+        "gpt-6.2-astra": ("open_responses", "/openai/v1"),
+        "aws-bedrock-gemma-4-26b-a4b-gov": ("open_responses", "/openai/v1"),
+        "google-gemini-4-argon": ("google_generate", "/google/v1beta"),
+        "aws-bedrock-claude-45-sonnet-gov": ("messages", "/anthropic"),
+        "google-claude-48-opus": ("chat_completions", "/openai/v1"),
+        "aws-bedrock-gpt-oss-20b-gov": ("chat_completions", "/openai/v1"),
+        "aws-bedrock-grok-4-7-gov": ("chat_completions", "/openai/v1"),
+        "aws-bedrock-nova-lite-gov": ("chat_completions", "/openai/v1"),
+        "aws-bedrock-gemma-other": ("chat_completions", "/openai/v1"),
+        "google-gemini-new": ("chat_completions", "/openai/v1"),
+        "gpt-6-new": ("chat_completions", "/openai/v1"),
+    }
+    out = tmp_path / "config.jsonc"
+    migrate.write_document(out, migrate.build_document(legacy, iter(expected)))
+    document = _document(out)
+    assert len(document["providers"]) == 8
+    for model, (lane, path) in expected.items():
+        routes = document["models"][model]["providers"]
+        assert [route["weight"] for route in routes] == [7, 2]
+        for route, key in zip(routes, ["one", "two"]):
+            provider = document["providers"][route["name"]]
+            assert provider["api_key"] == key
+            assert provider["auth_fields"] == {"email": legacy["email"]}
+            assert provider["shim"] == f"asksage--{lane}"
+            assert provider["base_url"] == base + path
+            if lane == "google_generate":
+                assert provider["models_path"] == base + "/get-models?format=full"
+
+
 def test_migrate_reports_an_unreadable_config_without_force(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
