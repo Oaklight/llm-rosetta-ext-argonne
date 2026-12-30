@@ -20,7 +20,7 @@
 
 `asksage--embeddings` 面向 asksage-proxy 手工添加在 `POST /server/openai/v1/embeddings` 的 embeddings lane(Oaklight/asksage-proxy PR #10),因此它的 base 与 chat lane 相同,都是 `/server/openai/v1` 根路径,它的 path 是 `/embeddings`。
 
-`asksage--messages` 面向 `/server/anthropic`。2026-11-06 对 ANL 部署的实测显示,该路径以 HTTP 200 应答,返回的是 OpenAI `chat.completion` 主体而不是 Messages 信封,因此 ANL provider 应使用 `asksage--chat_completions`,让网关把客户端的 Messages 请求转换到上游 chat lane。
+`asksage--messages` 面向 `/server/anthropic`。ANL 部署在 2026-10-13 返回原生 Messages，在 2026-11-06 返回 OpenAI `chat.completion`。此通道声明 `accepts_chat_response`，支持该声明的网关仍发送 Messages 请求，但能读取两种格式的响应，包括 SSE。令牌计数使用上游 `/server/anthropic/v1/messages/count_tokens` 端点。
 
 ### 模型发现
 
