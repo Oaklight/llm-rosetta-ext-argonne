@@ -9,13 +9,13 @@ import yaml
 
 from llm_rosetta.api import get_shim
 
-_CLUSTERS = ("metis", "minerva", "sophia", "tara")
+_CLUSTERS = ("metis", "minerva", "sophia", "tara", "federated")
 _SHIMS = tuple(f"alcf_{cluster}--chat_completions" for cluster in _CLUSTERS)
 
 # The four clusters share one admin top level; `display_name` is this shim's own
 # row label inside it (rendered as "<display_name> · chat_completions").
 _GROUP = "alcf"
-_DISPLAY_NAMES = {"metis", "minerva", "sophia", "tara"}
+_DISPLAY_NAMES = {"metis", "minerva", "sophia", "tara", "federated"}
 
 _PROVIDERS_DIR = Path(__file__).resolve().parents[1]
 
@@ -38,7 +38,7 @@ def test_registers_alcf_shim(_registered, name):
     assert shim is not None
     assert shim.format == "chat_completions"
     assert shim.connection.base_url.startswith(
-        "https://inference-api.alcf.anl.gov/resource_server/"
+        "https://inference-api.alcf.anl.gov/"
     )
     # The Globus grant is the credential; there is no key to fill in, and no
     # static fallback that would sit beside the exchange.
@@ -57,7 +57,7 @@ def test_a_leaf_declares_only_its_own_facts(cluster):
     assert {"group", "group_label", "logo"}.isdisjoint(cfg)
 
 
-def test_the_manifest_gives_the_four_clusters_one_group(_registered):
+def test_the_manifest_gives_every_lane_one_group(_registered):
     assert {get_shim(name).group for name in _SHIMS} == {_GROUP}
     assert {get_shim(name).group_label for name in _SHIMS} == {"ALCF"}
     assert {get_shim(name).display_name for name in _SHIMS} == _DISPLAY_NAMES

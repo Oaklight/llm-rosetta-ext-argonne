@@ -11,3 +11,11 @@ connection:
 
 tools:
   custom_tools: true
+reasoning:
+  effort_field: reasoning_effort
+  # NemoChonk accepts low/high/max only (verified 2026-12-31).
+  model_overrides:
+    nemochonk-flash:
+      effort_range: [low, max]
+    nemochonk-nano:
+      effort_range: [low, max]

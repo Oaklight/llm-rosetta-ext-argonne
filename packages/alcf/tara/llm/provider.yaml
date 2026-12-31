@@ -45,3 +45,7 @@ reasoning:
       effort_range: [low, high]
     mistral-large-4:
       effort_range: [low, high]
+    nemochonk-flash:
+      effort_range: [low, max]
+    nemochonk-nano:
+      effort_range: [low, max]

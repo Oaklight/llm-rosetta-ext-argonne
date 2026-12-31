@@ -10,9 +10,10 @@ The `alcf_*` shims left llm-rosetta core in 0.14.0 ([#666](https://github.com/Oa
 
 The names follow the parent's canonical `alcf_<cluster>--<format>` spelling: the
 cluster sits in the provider segment and the segment after `--` is always the API
-format. All four clusters declare `group: alcf`, so the admin provider picker
+format. Every lane declares `group: alcf`, so the admin provider picker
 shows a single `alcf` top level whose rows read `metis · chat_completions`,
-`minerva · chat_completions`, `sophia · chat_completions` and `tara · chat_completions`.
+`minerva · chat_completions`, `sophia · chat_completions`, `tara · chat_completions`
+and `federated · chat_completions`.
 
 | Shim | Base | Endpoint |
 |:---|:---|:---|
@@ -20,17 +21,20 @@ shows a single `alcf` top level whose rows read `metis · chat_completions`,
 | `alcf_minerva--chat_completions` | `chat_completions` | `https://inference-api.alcf.anl.gov/resource_server/minerva/api/v1` |
 | `alcf_sophia--chat_completions` | `chat_completions` | `https://inference-api.alcf.anl.gov/resource_server/sophia/vllm/v1` |
 | `alcf_tara--chat_completions` | `chat_completions` | `https://inference-api.alcf.anl.gov/resource_server/tara/api/v1` |
+| `alcf_federated--chat_completions` | `chat_completions` | `https://inference-api.alcf.anl.gov/api/federated/v1` |
+
+The federated lane routes by model id across every ALCF cluster that serves it, so the same model name works regardless of where it is hosted. Its catalogue is an OpenAI-style envelope, so the model list keeps only entries that advertise a chat-capable protocol (`chat_completions`, `messages` or `responses`); the embeddings, triton-rpc and segmentation entries are dropped. NemoChonk and every other NemoChonk-family preview accept only `low`, `high` and `max` for `reasoning_effort`; anything else is rejected upstream with a 400, so the shim snaps `minimal`/`medium`/`xhigh` upward onto that ladder and clamps the rest of the ladder per model (see `model_reasoning` in the lane's manifest).
 
 The pre-rename spellings (`alcf--metis`, `alcf--minerva`, `alcf--sophia`) no
 longer resolve; use the canonical names above.
 
-Model ID slugs come from a shared `model_list_transform` (framework-aware filtering).
+Model ID slugs come from a shared `model_list_transform` (framework-aware filtering; the federated lane filters on advertised API protocols instead).
 
 ## Credential
 
 The Globus grant *is* this vendor's credential, and the package ships the
 exchange that owns it: `auth.py`, beside the vendor manifest, so
-all four clusters authenticate alike. There is no static key and no argv: a
+all clusters and the federated endpoint authenticate alike. There is no static key and no argv: a
 shim ships one form of its credential exchange.
 
 The first sign-in is interactive and happens once per provider:
@@ -40,7 +44,7 @@ llm-rosetta alcf login --provider "<the provider's name>"
 ```
 
 That prints a Globus URL and takes the code the page shows; from then on the
-rotating refresh token keeps every cluster served, at startup, on the gateway's
+rotating refresh token keeps every lane served, at startup, on the gateway's
 refresh interval and after an upstream 401.
 
 The grant is stored where the vendor's own tooling keeps it —
@@ -71,7 +75,7 @@ llm-rosetta alcf login  [--provider NAME]
 llm-rosetta alcf models [--cluster NAME]... [--json]
 ```
 
-`init` merges one provider per selected cluster (all four by default) into the
+`init` merges one provider per selected lane (all four clusters by default; `--cluster federated` adds the federated endpoint) into the
 gateway's single `<ROOT>/config.jsonc`. Other vendors, models and the gateway's
 `server` section are kept; `--force` replaces the file instead of merging.
 `--models` declares an id on a cluster; with no flag `init` writes providers
@@ -116,6 +120,8 @@ python -m pytest packages/alcf/tests
 ## Live verification
 
 No dated live-verification record was kept in the old README. `sophia/llm/provider.yaml` notes that the effort ladder was verified live 2026-10-13 with openai/gpt-oss-120b, issue #961.
+
+`federated/llm/provider.yaml` records probes run 2026-12-31 against `https://inference-api.alcf.anl.gov/api/federated/v1`: `nemochonk-flash` and `nemochonk-nano` listed at `low`/`high`/`max` only, answered 200 on each rung and 400 on `none`/`minimal`/`medium`/`xhigh`, and stream with the reasoning field under `reasoning`.
 
 `tara/llm/provider.yaml` records probes run 2026-12-06 against `https://inference-api.alcf.anl.gov/resource_server/tara/api/v1` and its `/models` catalog: `reasoning`→`reasoning_content` rename confirmed on streaming and batch responses for `inkling-bf16`, `nemotron-3-ultra`, `muse-spark-bf16` and `openai/gpt-oss-120b`; per-model `reasoning_effort` acceptance is encoded in `model_overrides` and gpt-oss is held to its published low..high ladder; tool calls round-trip for inkling/nemotron/muse-spark; `developer` role and `null` content round-trip accepted; harmony tool-call tokens observed on gpt-oss.
 

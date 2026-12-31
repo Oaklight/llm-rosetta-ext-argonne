@@ -9,9 +9,9 @@
 ## Shims
 
 名称遵循上游规范的 `alcf_<cluster>--<format>` 写法：cluster 位于 provider 段，
-`--` 之后的段始终是 API 格式。四个 cluster 均声明 `group: alcf`，
+`--` 之后的段始终是 API 格式。每个 lane 均声明 `group: alcf`，
 因此管理端的 provider 选择器只显示一个 `alcf` 顶层项，其下各行显示为 `metis · chat_completions`、
-`minerva · chat_completions`、`sophia · chat_completions` 和 `tara · chat_completions`。
+`minerva · chat_completions`、`sophia · chat_completions`、`tara · chat_completions` 和 `federated · chat_completions`。
 
 | Shim | Base | Endpoint |
 |:---|:---|:---|
@@ -19,11 +19,14 @@
 | `alcf_minerva--chat_completions` | `chat_completions` | `https://inference-api.alcf.anl.gov/resource_server/minerva/api/v1` |
 | `alcf_sophia--chat_completions` | `chat_completions` | `https://inference-api.alcf.anl.gov/resource_server/sophia/vllm/v1` |
 | `alcf_tara--chat_completions` | `chat_completions` | `https://inference-api.alcf.anl.gov/resource_server/tara/api/v1` |
+| `alcf_federated--chat_completions` | `chat_completions` | `https://inference-api.alcf.anl.gov/api/federated/v1` |
+
+联邦通道按模型 id 跨集群路由：同一模型名无论托管在哪个集群都能用。其目录是 OpenAI 风格的信封，因此模型列表只保留声明了聊天类协议（`chat_completions`、`messages` 或 `responses`）的条目；embedding、triton-rpc 和分割模型会被过滤。NemoChonk 及同系列预览版只接受 `reasoning_effort` 的 `low`、`high`、`max`，其余值会被上游直接 400，因此本扩展把 `minimal`/`medium`/`xhigh` 向上对齐到该阶梯，并按模型约束其余档位（见该通道 manifest 中的 `model_reasoning`）。
 
 重命名之前的写法（`alcf--metis`、`alcf--minerva`、`alcf--sophia`）
 已不再解析；请使用上面的规范名称。
 
-模型 ID slug 来自共享的 `model_list_transform`（按框架过滤）。
+模型 ID slug 来自共享的 `model_list_transform`（按框架过滤；联邦通道改为按声明的 API 协议过滤）。
 
 ## 凭据
 
@@ -70,7 +73,7 @@ llm-rosetta alcf login  [--provider NAME]
 llm-rosetta alcf models [--cluster NAME]... [--json]
 ```
 
-`init` 为每个选定的 cluster（默认全部四个）合并一个 provider，写入
+`init` 为每个选定的 cluster（默认全部四个集群；`--cluster federated` 可加入联邦端点）合并一个 provider，写入
 网关唯一的 `<ROOT>/config.jsonc`。其他厂商、模型以及网关的
 `server` 部分会保留；`--force` 会替换该文件而不是合并。
 `--models` 在某个 cluster 上声明一个 id；不带该标志时 `init` 只写入

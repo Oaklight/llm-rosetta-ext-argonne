@@ -1,4 +1,4 @@
-# Vendor manifest: what the four clusters share.  A leaf inherits every field
+# Vendor manifest: what the clusters and the federated endpoint share.  A leaf inherits every field
 # here and may override any of them.
 #
 # The credential is this vendor's Globus OAuth grant, minted and refreshed by

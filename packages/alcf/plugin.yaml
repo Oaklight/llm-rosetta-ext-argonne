@@ -7,11 +7,11 @@ requires:
   surface: 1
   ir: 1
 provides:
-  shims: ["alcf_metis--chat_completions", "alcf_minerva--chat_completions", "alcf_sophia--chat_completions", "alcf_tara--chat_completions"]
+  shims: ["alcf_metis--chat_completions", "alcf_minerva--chat_completions", "alcf_sophia--chat_completions", "alcf_tara--chat_completions", "alcf_federated--chat_completions"]
   commands:
     init:
-      en: "Add the ALCF cluster lanes to the gateway config."
-      zh: "把 ALCF 集群通道加入网关配置。"
+      en: "Add the ALCF cluster lanes and the federated endpoint to the gateway config."
+      zh: "把 ALCF 集群通道及联邦端点加入网关配置。"
     config:
       en: "Show or edit the ALCF part of the gateway config."
       zh: "查看或编辑网关配置中的 ALCF 部分。"
@@ -22,5 +22,5 @@ provides:
       en: "List the models each ALCF cluster serves."
       zh: "列出各 ALCF 集群提供的模型。"
 summary:
-  en: "ALCF inference shims for the Metis, Minerva, Sophia and Tara clusters, with the Globus sign-in exchange and the `alcf` commands that add them to the gateway config."
-  zh: "ALCF 推理服务 Metis、Minerva、Sophia、Tara 四个集群的 shim,附 Globus 登录凭据交换,以及把它们加入网关配置的 `alcf` 命令。"
+  en: "ALCF inference shims for the Metis, Minerva, Sophia and Tara clusters and the federated endpoint, with the Globus sign-in exchange and the `alcf` commands that add them to the gateway config."
+  zh: "ALCF 推理服务 Metis、Minerva、Sophia、Tara 四个集群及联邦端点的 shim,附 Globus 登录凭据交换,以及把它们加入网关配置的 `alcf` 命令。"
