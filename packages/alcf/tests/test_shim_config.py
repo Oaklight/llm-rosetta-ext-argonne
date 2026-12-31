@@ -50,6 +50,8 @@ def test_tara_clamps_the_effort_ladder():
     assert shim.model_reasoning["muse-spark-bf16"].effort_range == ("low", "xhigh")
     assert shim.model_reasoning["openai/gpt-oss-120b"].effort_range == ("low", "high")
     assert shim.model_reasoning["beam-1.0-fp8"].effort_range == ("minimal", "max")
+    assert shim.model_reasoning["nemochonk-flash"].effort_range == ("low", "max")
+    assert shim.model_reasoning["nemochonk-nano"].effort_range == ("low", "max")
 
 
 def test_federated_clamps_effort_ladders_per_model():
@@ -86,15 +88,21 @@ def test_federated_renames_reasoning_on_message_and_delta():
     assert "reasoning" not in choice["delta"]
 
 
-def test_federated_snaps_noncontiguous_nemochonk_effort():
-    """``medium``/``xhigh`` are rejected upstream, so the shim snaps them up."""
-    from llm_rosetta_ext.alcf.federated.llm import transforms
+def test_nemochonk_effort_snaps_upward_on_every_lane():
+    """``medium``/``xhigh`` are rejected upstream, so the shims snap them up."""
+    from llm_rosetta_ext.alcf import model_utils
 
-    for given, expected in (("minimal", "low"), ("medium", "high"), ("xhigh", "max"), ("high", "high")):
-        body = {"model": "nemochonk-nano", "reasoning_effort": given}
-        assert transforms._clamp_body_effort(body)["reasoning_effort"] == expected
-    untouched = {"model": "muse-spark-bf16", "reasoning_effort": "medium"}
-    assert transforms._clamp_body_effort(untouched) is untouched
+    for lane in ("alcf_minerva--chat_completions", "alcf_tara--chat_completions", "alcf_federated--chat_completions"):
+        shim = get_shim(lane)
+        assert shim is not None
+        body_fn = next(t for t in shim.post_ir_transforms if getattr(t, "_repr", "") == "clamp_nemochonk_effort()")
+        ir_fn = next(t for t in shim.ir_transforms if getattr(t, "_repr", "") == "snap_nemochonk_effort()")
+        body = {"model": "nemochonk-flash", "reasoning_effort": "medium"}
+        assert body_fn(dict(body))["reasoning_effort"] == "high"
+        ir = {"model": "nemochonk-flash", "reasoning": {"effort": "xhigh"}}
+        assert ir_fn(dict(ir), None)["reasoning"]["effort"] == "max"
+        untouched = {"model": "muse-spark-bf16", "reasoning_effort": "medium"}
+        assert body_fn(dict(untouched)) == untouched
 
 
 def test_tara_renames_reasoning_on_message_and_delta():
@@ -169,6 +177,16 @@ def test_the_credential_comes_from_the_vendor_manifest(name):
     assert shim.auth is shim.manifest.auth
     assert shim.auth.kind == "oauth"
     assert shim.auth.consumes_key is False
+
+
+def test_minerva_shim_renames_reasoning_like_the_other_vllm_lanes():
+    """Minerva exposes ``reasoning`` on nemochonk, so the converter must see ``reasoning_content``."""
+    shim = get_shim("alcf_minerva--chat_completions")
+    assert shim is not None
+    body = {"choices": [{"message": {"reasoning": "non-streaming"}, "delta": {"reasoning": "streaming"}}]}
+    out = apply_transforms(shim.pre_ir_transforms, body)
+    assert out["choices"][0]["message"]["reasoning_content"] == "non-streaming"
+    assert out["choices"][0]["delta"]["reasoning_content"] == "streaming"
 
 
 def test_federated_model_list_keeps_only_chat_capable_models():

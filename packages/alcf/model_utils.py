@@ -75,3 +75,79 @@ def make_federated_model_list_transform() -> ModelListTransform:
         return ids, {}
 
     return model_list_transform
+
+
+#: Models on any ALCF lane whose reasoning ladder is exactly low/high/max.
+#: Everything else is rejected upstream with a 400; the core clamp is a
+#: contiguous window, so these need snapping.
+NEMOCHONK_EFFORT_MODELS = frozenset({"nemochonk-flash", "nemochonk-nano"})
+
+_SNAP_UP = {
+    "none": "low",
+    "minimal": "low",
+    "low": "low",
+    "medium": "high",
+    "high": "high",
+    "xhigh": "max",
+    "max": "max",
+}
+
+
+def model_matches(model: Any, names: frozenset = NEMOCHONK_EFFORT_MODELS) -> bool:
+    """True when *model* (with or without a provider prefix) is one of *names*."""
+    if not isinstance(model, str):
+        return False
+    lowered = model.lower()
+    tail = lowered.rsplit("/", 1)[-1]
+    return lowered in names or tail in names
+
+
+def snap_nemochonk_effort(ir: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
+    """IR transform: snap ``reasoning.effort`` onto low/high/max for NemoChonk."""
+    reasoning = ir.get("reasoning")
+    if not isinstance(reasoning, dict):
+        return ir
+    if not model_matches(ir.get("model")):
+        return ir
+    effort = reasoning.get("effort")
+    if not isinstance(effort, str):
+        return ir
+    snapped = _SNAP_UP.get(effort.lower())
+    if snapped is None or snapped == effort:
+        return ir
+    return {**ir, "reasoning": {**reasoning, "effort": snapped}}
+
+
+def clamp_nemochonk_effort(body: dict[str, Any]) -> dict[str, Any]:
+    """Body transform: re-snap a raw ``reasoning_effort`` on the wire.
+
+    Backstop for callers that set the field directly or where the IR did not
+    carry one: NemoChonk rejects anything outside low/high/max with a 400.
+    """
+    if not model_matches(body.get("model")):
+        return body
+    effort = body.get("reasoning_effort")
+    if not isinstance(effort, str):
+        return body
+    snapped = _SNAP_UP.get(effort.lower())
+    if snapped is None or snapped == effort:
+        return body
+    return {**body, "reasoning_effort": snapped}
+
+
+def rename_reasoning_field(body: dict[str, Any]) -> dict[str, Any]:
+    """Rename ``reasoning`` to ``reasoning_content`` on message and delta."""
+
+    choices = body.get("choices")
+    if not isinstance(choices, list):
+        return body
+    for choice in choices:
+        if not isinstance(choice, dict):
+            continue
+        for holder_key in ("message", "delta"):
+            holder = choice.get(holder_key)
+            if not isinstance(holder, dict):
+                continue
+            if "reasoning" in holder and "reasoning_content" not in holder:
+                holder["reasoning_content"] = holder.pop("reasoning")
+    return body
