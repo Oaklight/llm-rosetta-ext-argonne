@@ -1,0 +1,48 @@
+name: alcf_federated--chat_completions
+model_type: llm
+format: chat_completions
+# `display_name` is this shim's label inside the vendor's group (inherited from
+# ../../provider.yaml), rendered as "federated · chat_completions".
+display_name: federated
+
+# ALCF's federated route: one OpenAI-shaped lane in front of every cluster's
+# chat-capable model (minerva, tara, metis, sophia). The gateway routes by
+# model id, so `nemochonk-flash` and friends resolve wherever they are hosted
+# instead of pinning a cluster.
+connection:
+  base_url: https://inference-api.alcf.anl.gov/api/federated/v1
+  models_path: https://inference-api.alcf.anl.gov/api/federated/v1/models
+
+tools:
+  custom_tools: true
+
+# The federated catalogue reports per-model effort ladders (NemoChonk is
+# low/high/max on every cluster). The shim-level default covers the reasoning
+# models that share the gateway-wide [minimal, high] default; the per-model
+# overrides below are the ladders measured live on 2026-12-31.
+reasoning:
+  effort_field: reasoning_effort
+  effort_range: [low, high]
+  model_overrides:
+    nemochonk-flash:
+      effort_range: [low, max]
+    nemochonk-nano:
+      effort_range: [low, max]
+    inkling-bf16:
+      effort_range: [none, max]
+    inkling-2-small:
+      effort_range: [none, max]
+    beam-1.0-bf16:
+      effort_range: [minimal, max]
+    muse-spark-bf16:
+      effort_range: [low, xhigh]
+    mistral-large-4:
+      effort_range: [low, high]
+    mistral-large-4-nvfp4:
+      effort_range: [low, high]
+    gpt-oss-120b:
+      effort_range: [low, high]
+    openai/gpt-oss-120b:
+      effort_range: [low, high]
+    openai/gpt-oss-20b:
+      effort_range: [low, high]

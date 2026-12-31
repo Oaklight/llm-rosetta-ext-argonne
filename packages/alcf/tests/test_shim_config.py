@@ -12,6 +12,7 @@ SHIMS = (
     "alcf_minerva--chat_completions",
     "alcf_sophia--chat_completions",
     "alcf_tara--chat_completions",
+    "alcf_federated--chat_completions",
 )
 
 
@@ -49,6 +50,51 @@ def test_tara_clamps_the_effort_ladder():
     assert shim.model_reasoning["muse-spark-bf16"].effort_range == ("low", "xhigh")
     assert shim.model_reasoning["openai/gpt-oss-120b"].effort_range == ("low", "high")
     assert shim.model_reasoning["beam-1.0-fp8"].effort_range == ("minimal", "max")
+
+
+def test_federated_clamps_effort_ladders_per_model():
+    """Federated clusters clamp to low/high/high, nemochonk to low/high/max."""
+    shim = get_shim("alcf_federated--chat_completions")
+    assert shim is not None
+    assert shim.reasoning is not None
+    assert shim.reasoning.effort_field == "reasoning_effort"
+    assert shim.reasoning.effort_range == ("low", "high")
+    assert shim.model_reasoning is not None
+    assert shim.model_reasoning["nemochonk-flash"].effort_range == ("low", "max")
+    assert shim.model_reasoning["nemochonk-nano"].effort_range == ("low", "max")
+    assert shim.model_reasoning["muse-spark-bf16"].effort_range == ("low", "xhigh")
+    assert shim.model_reasoning["inkling-2-small"].effort_range == ("none", "max")
+
+
+def test_federated_renames_reasoning_on_message_and_delta():
+    """The federated vLLM fleet exposes ``reasoning``; the converter reads ``reasoning_content``."""
+    shim = get_shim("alcf_federated--chat_completions")
+    assert shim is not None
+    body = {
+        "choices": [
+            {
+                "message": {"reasoning": "non-streaming"},
+                "delta": {"reasoning": "streaming"},
+            }
+        ]
+    }
+    out = apply_transforms(shim.pre_ir_transforms, body)
+    choice = out["choices"][0]
+    assert choice["message"]["reasoning_content"] == "non-streaming"
+    assert choice["delta"]["reasoning_content"] == "streaming"
+    assert "reasoning" not in choice["message"]
+    assert "reasoning" not in choice["delta"]
+
+
+def test_federated_snaps_noncontiguous_nemochonk_effort():
+    """``medium``/``xhigh`` are rejected upstream, so the shim snaps them up."""
+    from llm_rosetta_ext.alcf.federated.llm import transforms
+
+    for given, expected in (("minimal", "low"), ("medium", "high"), ("xhigh", "max"), ("high", "high")):
+        body = {"model": "nemochonk-nano", "reasoning_effort": given}
+        assert transforms._clamp_body_effort(body)["reasoning_effort"] == expected
+    untouched = {"model": "muse-spark-bf16", "reasoning_effort": "medium"}
+    assert transforms._clamp_body_effort(untouched) is untouched
 
 
 def test_tara_renames_reasoning_on_message_and_delta():
@@ -123,3 +169,22 @@ def test_the_credential_comes_from_the_vendor_manifest(name):
     assert shim.auth is shim.manifest.auth
     assert shim.auth.kind == "oauth"
     assert shim.auth.consumes_key is False
+
+
+def test_federated_model_list_keeps_only_chat_capable_models():
+    """The federated catalogue mixes chat, embeddings and segmentation models."""
+    from llm_rosetta_ext.alcf.model_utils import make_federated_model_list_transform
+
+    transform = make_federated_model_list_transform()
+    raw = [
+        {"id": "nemochonk-nano", "capabilities": {"api_protocols": ["chat_completions", "responses", "messages"]}},
+        {"id": "Salesforce/SFR-Embedding-Mistral", "capabilities": {"api_protocols": ["embeddings"]}},
+        {"id": "amsc-d3/nugraph2", "capabilities": {"api_protocols": ["triton-rpc"]}},
+        {"id": "sam3", "capabilities": {"api_protocols": ["promptable-segmentation"]}},
+        {"id": "inkling-2-small", "capabilities": {"api_protocols": ["messages"]}},
+        {"id": "no-protocols", "capabilities": {}},
+        {"id": "", "capabilities": {"api_protocols": ["chat_completions"]}},
+    ]
+    ids, upstream = transform(raw)
+    assert ids == ["nemochonk-nano", "inkling-2-small", "no-protocols"]
+    assert upstream == {}
